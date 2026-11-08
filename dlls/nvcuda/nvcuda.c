@@ -877,6 +877,9 @@ static CUresult (*pcuDeviceGetCliqueCount)(size_t* count, CUdevice dev);
 static CUresult (*pcuDeviceGetCliqueInfo)(CUcliqueInfo* cliqueInfo, size_t* count, CUdevice dev);
 static CUresult (*pcuMemGetLocationInfo)(CUdeviceptr_v2 ptr, size_t size, size_t summaryGranularity, size_t samplingGranularity, CUmemLocation_v1* location_out);
 static CUresult (*pcuCheckpointOperationComplete)(CUcheckpointOperationHandle handle);
+static CUresult (*pcuFabricCpyBatchAsync)(size_t numOps, CUDA_FABRIC_COPY_BATCH_OP_v1 *opList, unsigned long long flags, CUstream hStream);
+static CUresult (*pcuFabricCpyBatchAsync_ptsz)(size_t numOps, CUDA_FABRIC_COPY_BATCH_OP_v1 *opList, unsigned long long flags, CUstream hStream);
+static CUresult (*pcuTensorMapSetAllocationClass)(CUtensorMap *tensorMap, CUtensorMapAllocClass allocClass, CUtensorMapAllocClass *outAllocClass);
 
 /* Unknown so far - Possibly TILE related - Not documented */
 static CUresult (*pcuDriverGetGpuCodeIsaVersion)(void* param0, void* param1);
@@ -886,6 +889,8 @@ static CUresult (*pcuSubgridWorksetCreate)(void* param0, void* param1);
 /* Unknown added in SDK 13.4 */
 static CUresult (*pNVAON_SharedMemory_Destroy)(void* param0, void* param1);
 static CUresult (*pNVAON_SharedMemory_ImportReadOnly)(void* param0, void* param1);
+/* Unknown added in SDK 13.5 */
+static CUresult (*pcuNvtxGetInjectionInitializer)(void* param0, void* param1);
 
 static void *cuda_handle = NULL;
 
@@ -1615,6 +1620,9 @@ static BOOL load_functions(void)
     TRY_LOAD_FUNCPTR(cuDeviceGetCliqueInfo);
     TRY_LOAD_FUNCPTR(cuMemGetLocationInfo);
     TRY_LOAD_FUNCPTR(cuCheckpointOperationComplete);
+    TRY_LOAD_FUNCPTR(cuFabricCpyBatchAsync);
+    TRY_LOAD_FUNCPTR(cuFabricCpyBatchAsync_ptsz);
+    TRY_LOAD_FUNCPTR(cuTensorMapSetAllocationClass);
 
     /* Undocumented - TILE related? */
     TRY_LOAD_FUNCPTR(cuDriverGetGpuCodeIsaVersion);
@@ -1625,6 +1633,9 @@ static BOOL load_functions(void)
     /* Unknown added in SDK 13.4 */
     TRY_LOAD_FUNCPTR(NVAON_SharedMemory_Destroy);
     TRY_LOAD_FUNCPTR(NVAON_SharedMemory_ImportReadOnly);
+
+    /* Unknown added in SDK 13.5 */
+    TRY_LOAD_FUNCPTR(cuNvtxGetInjectionInitializer);
 
     #undef LOAD_FUNCPTR
     #undef TRY_LOAD_FUNCPTR
@@ -6554,6 +6565,27 @@ CUresult WINAPI wine_cuCheckpointOperationComplete(CUcheckpointOperationHandle h
     return pcuCheckpointOperationComplete(handle);
 }
 
+CUresult WINAPI wine_cuFabricCpyBatchAsync(size_t numOps, CUDA_FABRIC_COPY_BATCH_OP_v1 *opList, unsigned long long flags, CUstream hStream)
+{
+    TRACE("(%zu, %p, %llu, %p)\n", numOps, opList, flags, hStream);
+    CHECK_FUNCPTR(cuFabricCpyBatchAsync);
+    return pcuFabricCpyBatchAsync(numOps, opList, flags, hStream);
+}
+
+CUresult WINAPI wine_cuFabricCpyBatchAsync_ptsz(size_t numOps, CUDA_FABRIC_COPY_BATCH_OP_v1 *opList, unsigned long long flags, CUstream hStream)
+{
+    TRACE("(%zu, %p, %llu, %p)\n", numOps, opList, flags, hStream);
+    CHECK_FUNCPTR(cuFabricCpyBatchAsync_ptsz);
+    return pcuFabricCpyBatchAsync_ptsz(numOps, opList, flags, hStream);
+}
+
+CUresult WINAPI wine_cuTensorMapSetAllocationClass(CUtensorMap *tensorMap, CUtensorMapAllocClass allocClass, CUtensorMapAllocClass *outAllocClass)
+{
+    TRACE("(%p, %d, %p)\n", tensorMap, allocClass, outAllocClass);
+    CHECK_FUNCPTR(cuTensorMapSetAllocationClass);
+    return pcuTensorMapSetAllocationClass(tensorMap, allocClass, outAllocClass);
+}
+
 /* Unknown so far - Possibly TILE related...? */
 CUresult WINAPI wine_cuDriverGetGpuCodeIsaVersion(void* param0, void* param1)
 {
@@ -6595,6 +6627,14 @@ CUresult WINAPI wine_NVAON_SharedMemory_ImportReadOnly(void* param0, void* param
 {
     FIXME("(%p, %p)\n", param0, param1);
     CHECK_FUNCPTR(NVAON_SharedMemory_ImportReadOnly);
+    return CUDA_ERROR_UNKNOWN;
+}
+
+/* Unknown - Added in SDK 13.5 - Possible NSIGHT related? */
+CUresult WINAPI wine_cuNvtxGetInjectionInitializer(void* param0, void* param1)
+{
+    FIXME("(%p, %p)\n", param0, param1);
+    CHECK_FUNCPTR(cuNvtxGetInjectionInitializer);
     return CUDA_ERROR_UNKNOWN;
 }
 

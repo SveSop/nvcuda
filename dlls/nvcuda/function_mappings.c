@@ -724,6 +724,9 @@ extern void wine_cuDeviceGetCliqueCount(void);
 extern void wine_cuDeviceGetCliqueInfo(void);
 extern void wine_cuMemGetLocationInfo(void);
 extern void wine_cuCheckpointOperationComplete(void);
+extern void wine_cuFabricCpyBatchAsync(void);
+extern void wine_cuFabricCpyBatchAsync_ptsz(void);
+extern void wine_cuTensorMapSetAllocationClass(void);
 
 /* D3D Emulated calls */
 extern void wine_cuD3D9CtxCreate(void);
@@ -791,6 +794,9 @@ extern void wine_cuSubgridWorksetCreate(void);
 /* Unknown - Added in SDK 13.4 */
 extern void wine_NVAON_SharedMemory_Destroy(void);
 extern void wine_NVAON_SharedMemory_ImportReadOnly(void);
+
+/* Unknown - Added in SDK 13.5 */
+extern void wine_cuNvtxGetInjectionInitializer(void);
 
 const FunctionMapping mappings[] =
 {
@@ -1511,6 +1517,9 @@ const FunctionMapping mappings[] =
     {"cuDeviceGetCliqueInfo", 13040, 0, wine_cuDeviceGetCliqueInfo},
     {"cuMemGetLocationInfo", 13040, 0, wine_cuMemGetLocationInfo},
     {"cuCheckpointOperationComplete", 13040, 0, wine_cuCheckpointOperationComplete},
+    {"cuFabricCpyBatchAsync", 13050, 0, wine_cuFabricCpyBatchAsync},
+    {"cuFabricCpyBatchAsync", 13050, 2, wine_cuFabricCpyBatchAsync_ptsz},
+    {"cuTensorMapSetAllocationClass", 13050, 0, wine_cuTensorMapSetAllocationClass},
     /* Emulated D3D functions */
     {"cuD3D9CtxCreate", 2000, 0, wine_cuD3D9CtxCreate},
     {"cuD3D9CtxCreate", 3020, 0, wine_cuD3D9CtxCreate_v2},
@@ -1576,6 +1585,8 @@ const FunctionMapping mappings[] =
     /* Unknown - Added in SDK 13.4 */
     {"NVAON_SharedMemory_Destroy", 13040, 0, wine_NVAON_SharedMemory_Destroy},
     {"NVAON_SharedMemory_ImportReadOnly", 13040, 0, wine_NVAON_SharedMemory_ImportReadOnly},
+    /* Unknown - Added in SDK 13.5 */
+    {"cuNvtxGetInjectionInitializer", 13050, 0, wine_cuNvtxGetInjectionInitializer},
  };
 
 const size_t mappings_count = sizeof(mappings) / sizeof(mappings[0]);

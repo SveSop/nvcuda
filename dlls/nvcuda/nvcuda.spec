@@ -811,3 +811,7 @@
 @ stdcall cuCheckpointOperationComplete(ptr) wine_cuCheckpointOperationComplete
 @ stdcall NVAON_SharedMemory_Destroy(ptr ptr) wine_NVAON_SharedMemory_Destroy
 @ stdcall NVAON_SharedMemory_ImportReadOnly(ptr ptr) wine_NVAON_SharedMemory_ImportReadOnly
+@ stdcall cuFabricCpyBatchAsync(long ptr long ptr) wine_cuFabricCpyBatchAsync
+@ stdcall cuFabricCpyBatchAsync_ptsz(long ptr long ptr) wine_cuFabricCpyBatchAsync_ptsz
+@ stdcall cuTensorMapSetAllocationClass(ptr long ptr) wine_cuTensorMapSetAllocationClass
+@ stdcall cuNvtxGetInjectionInitializer(ptr ptr) wine_cuNvtxGetInjectionInitializer

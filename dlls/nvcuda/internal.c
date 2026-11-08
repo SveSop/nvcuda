@@ -431,6 +431,7 @@ struct Relay8_table
     void* (WINAPI *func95)(void *param0, void *param1);
     void* (WINAPI *func96)(void *param0, void *param1);
     void* (WINAPI *func97)(void *param0, void *param1);
+    void* (WINAPI *func98)(void *param0, void *param1);
 };
 static const struct
 {
@@ -533,6 +534,7 @@ static const struct
     void* (*func95)(void *param0, void *param1);
     void* (*func96)(void *param0, void *param1);
     void* (*func97)(void *param0, void *param1);
+    void* (*func98)(void *param0, void *param1);
 } *Relay8_orig = NULL;
 
 /*
@@ -651,6 +653,16 @@ struct Relay9_table
     void* (WINAPI *func107)(void *param0, void *param1);
     void* (WINAPI *func108)(void *param0, void *param1);
     void* (WINAPI *func109)(void *param0, void *param1);
+    void* (WINAPI *func110)(void *param0, void *param1);
+    void* (WINAPI *func111)(void *param0, void *param1);
+    void* (WINAPI *func112)(void *param0, void *param1);
+    void* (WINAPI *func113)(void *param0, void *param1);
+    void* (WINAPI *func114)(void *param0, void *param1);
+    void* (WINAPI *func115)(void *param0, void *param1);
+    void* (WINAPI *func116)(void *param0, void *param1);
+    void* (WINAPI *func117)(void *param0, void *param1);
+    void* (WINAPI *func118)(void *param0, void *param1);
+    void* (WINAPI *func119)(void *param0, void *param1);
 };
 static const struct
 {
@@ -765,6 +777,16 @@ static const struct
     void* (*func107)(void *param0, void *param1);
     void* (*func108)(void *param0, void *param1);
     void* (*func109)(void *param0, void *param1);
+    void* (*func110)(void *param0, void *param1);
+    void* (*func111)(void *param0, void *param1);
+    void* (*func112)(void *param0, void *param1);
+    void* (*func113)(void *param0, void *param1);
+    void* (*func114)(void *param0, void *param1);
+    void* (*func115)(void *param0, void *param1);
+    void* (*func116)(void *param0, void *param1);
+    void* (*func117)(void *param0, void *param1);
+    void* (*func118)(void *param0, void *param1);
+    void* (*func119)(void *param0, void *param1);
 } *Relay9_orig = NULL;
 
 /*
@@ -1937,6 +1959,12 @@ static void* WINAPI Relay8_func97(void *param0, void *param1)
     return Relay8_orig->func97(param0, param1);
 }
 
+static void* WINAPI Relay8_func98(void *param0, void *param1)
+{
+    TRACE("(%p, %p)\n", param0, param1);
+    return Relay8_orig->func98(param0, param1);
+}
+
 static struct Relay8_table Relay8_Impl =
 {
     sizeof(struct Relay8_table),
@@ -2038,6 +2066,7 @@ static struct Relay8_table Relay8_Impl =
     Relay8_func95,
     Relay8_func96,
     Relay8_func97,
+    Relay8_func98,
 };
 
 static void* WINAPI Relay9_func0(void *param0, void *param1)
@@ -2714,6 +2743,66 @@ static void* WINAPI Relay9_func109(void *param0, void *param1)
     return Relay9_orig->func109(param0, param1);
 }
 
+static void* WINAPI Relay9_func110(void *param0, void *param1)
+{
+    TRACE("(%p, %p)\n", param0, param1);
+    return Relay9_orig->func110(param0, param1);
+}
+
+static void* WINAPI Relay9_func111(void *param0, void *param1)
+{
+    TRACE("(%p, %p)\n", param0, param1);
+    return Relay9_orig->func111(param0, param1);
+}
+
+static void* WINAPI Relay9_func112(void *param0, void *param1)
+{
+    TRACE("(%p, %p)\n", param0, param1);
+    return Relay9_orig->func112(param0, param1);
+}
+
+static void* WINAPI Relay9_func113(void *param0, void *param1)
+{
+    TRACE("(%p, %p)\n", param0, param1);
+    return Relay9_orig->func113(param0, param1);
+}
+
+static void* WINAPI Relay9_func114(void *param0, void *param1)
+{
+    TRACE("(%p, %p)\n", param0, param1);
+    return Relay9_orig->func114(param0, param1);
+}
+
+static void* WINAPI Relay9_func115(void *param0, void *param1)
+{
+    TRACE("(%p, %p)\n", param0, param1);
+    return Relay9_orig->func115(param0, param1);
+}
+
+static void* WINAPI Relay9_func116(void *param0, void *param1)
+{
+    TRACE("(%p, %p)\n", param0, param1);
+    return Relay9_orig->func116(param0, param1);
+}
+
+static void* WINAPI Relay9_func117(void *param0, void *param1)
+{
+    TRACE("(%p, %p)\n", param0, param1);
+    return Relay9_orig->func117(param0, param1);
+}
+
+static void* WINAPI Relay9_func118(void *param0, void *param1)
+{
+    TRACE("(%p, %p)\n", param0, param1);
+    return Relay9_orig->func118(param0, param1);
+}
+
+static void* WINAPI Relay9_func119(void *param0, void *param1)
+{
+    TRACE("(%p, %p)\n", param0, param1);
+    return Relay9_orig->func119(param0, param1);
+}
+
 static struct Relay9_table Relay9_Impl =
 {
     sizeof(struct Relay9_table),
@@ -2827,6 +2916,16 @@ static struct Relay9_table Relay9_Impl =
     Relay9_func107,
     Relay9_func108,
     Relay9_func109,
+    Relay9_func110,
+    Relay9_func111,
+    Relay9_func112,
+    Relay9_func113,
+    Relay9_func114,
+    Relay9_func115,
+    Relay9_func116,
+    Relay9_func117,
+    Relay9_func118,
+    Relay9_func119,
 };
 
 static void* WINAPI Relay10_func0(void *param0)
