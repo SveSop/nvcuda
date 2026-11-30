@@ -2023,57 +2023,183 @@ CUresult WINAPI wine_cuGLInit(void)
     return pcuGLInit();
 }
 
+/*
+ * Wine's EGL backend places all WGL contexts in a single host share group and
+ * emulates unshared contexts by giving each context its own table of GL object
+ * names. Applications pass these client names to the CUDA GL interop functions,
+ * but the host driver resolves them in the host namespace, where the same number
+ * can belong to an unrelated object. Translate a client name to its host name by
+ * binding it through opengl32 (which performs the translation) and reading the
+ * binding back from the host GL library, then restore the previous binding.
+ */
+static GLenum gl_binding_query(GLenum target)
+{
+    switch (target)
+    {
+    case GL_TEXTURE_1D:                   return GL_TEXTURE_BINDING_1D;
+    case GL_TEXTURE_2D:                   return GL_TEXTURE_BINDING_2D;
+    case GL_TEXTURE_3D:                   return GL_TEXTURE_BINDING_3D;
+    case GL_TEXTURE_RECTANGLE:            return GL_TEXTURE_BINDING_RECTANGLE;
+    case GL_TEXTURE_CUBE_MAP:             return GL_TEXTURE_BINDING_CUBE_MAP;
+    case GL_TEXTURE_1D_ARRAY:             return GL_TEXTURE_BINDING_1D_ARRAY;
+    case GL_TEXTURE_2D_ARRAY:             return GL_TEXTURE_BINDING_2D_ARRAY;
+    case GL_TEXTURE_CUBE_MAP_ARRAY:       return GL_TEXTURE_BINDING_CUBE_MAP_ARRAY;
+    case GL_TEXTURE_2D_MULTISAMPLE:       return GL_TEXTURE_BINDING_2D_MULTISAMPLE;
+    case GL_TEXTURE_2D_MULTISAMPLE_ARRAY: return GL_TEXTURE_BINDING_2D_MULTISAMPLE_ARRAY;
+    case GL_RENDERBUFFER:                 return GL_RENDERBUFFER_BINDING;
+    case GL_ARRAY_BUFFER:                 return GL_ARRAY_BUFFER_BINDING;
+    }
+    return 0;
+}
+
+static void *gl_host_proc(const char *name)
+{
+    static void *(*egl_gpa)(const char *);
+    static void *(*glx_gpa)(const char *);
+    static int loaded;
+    void *proc = NULL;
+
+    if (!loaded)
+    {
+        egl_gpa = dlsym(RTLD_DEFAULT, "eglGetProcAddress");
+        glx_gpa = dlsym(RTLD_DEFAULT, "glXGetProcAddressARB");
+        loaded = 1;
+    }
+    if (egl_gpa) proc = egl_gpa(name);
+    if (!proc && glx_gpa) proc = glx_gpa(name);
+    return proc;
+}
+
+static GLuint gl_host_name(GLenum target, GLuint name)
+{
+    static void (WINAPI *client_bind_texture)(GLenum, GLuint);
+    static void (WINAPI *client_bind_buffer)(GLenum, GLuint);
+    static void (WINAPI *client_bind_renderbuffer)(GLenum, GLuint);
+    static void (*host_get_integerv)(GLenum, GLint *);
+    static void (*host_bind_texture)(GLenum, GLuint);
+    static void (*host_bind_buffer)(GLenum, GLuint);
+    static void (*host_bind_renderbuffer)(GLenum, GLuint);
+    static int disabled = -1;
+    void (WINAPI *client_bind)(GLenum, GLuint);
+    void (*host_bind)(GLenum, GLuint);
+    GLenum query = gl_binding_query(target);
+    GLint prev = 0, host = 0;
+    HMODULE opengl32;
+
+    if (disabled < 0)
+    {
+        const char *env = getenv("NVCUDA_GL_NAME_TRANSLATION");
+        disabled = env && env[0] == '0';
+    }
+    if (disabled || !name || !query) return name;
+    if (!(opengl32 = GetModuleHandleA("opengl32.dll"))) return name;
+
+    if (target == GL_RENDERBUFFER)
+    {
+        if (!client_bind_renderbuffer)
+        {
+            PROC (WINAPI *get_proc)(LPCSTR) = (void *)GetProcAddress(opengl32, "wglGetProcAddress");
+            if (get_proc) client_bind_renderbuffer = (void *)get_proc("glBindRenderbuffer");
+        }
+        if (!host_bind_renderbuffer) host_bind_renderbuffer = gl_host_proc("glBindRenderbuffer");
+        client_bind = client_bind_renderbuffer;
+        host_bind = host_bind_renderbuffer;
+    }
+    else if (target == GL_ARRAY_BUFFER)
+    {
+        if (!client_bind_buffer)
+        {
+            PROC (WINAPI *get_proc)(LPCSTR) = (void *)GetProcAddress(opengl32, "wglGetProcAddress");
+            if (get_proc) client_bind_buffer = (void *)get_proc("glBindBuffer");
+        }
+        if (!host_bind_buffer) host_bind_buffer = gl_host_proc("glBindBuffer");
+        client_bind = client_bind_buffer;
+        host_bind = host_bind_buffer;
+    }
+    else
+    {
+        if (!client_bind_texture) client_bind_texture = (void *)GetProcAddress(opengl32, "glBindTexture");
+        if (!host_bind_texture) host_bind_texture = gl_host_proc("glBindTexture");
+        client_bind = client_bind_texture;
+        host_bind = host_bind_texture;
+    }
+    if (!host_get_integerv) host_get_integerv = gl_host_proc("glGetIntegerv");
+    if (!client_bind || !host_bind || !host_get_integerv) return name;
+
+    host_get_integerv(query, &prev);
+    client_bind(target, name);
+    host_get_integerv(query, &host);
+    host_bind(target, prev);
+
+    if (host <= 0)
+    {
+        WARN("No host object for GL name %u (target %#x)\n", name, target);
+        return name;
+    }
+    if (host != name) TRACE("GL name %u (target %#x) -> host name %d\n", name, target, host);
+    return host;
+}
+
 CUresult WINAPI wine_cuGLMapBufferObject(CUdeviceptr *dptr, size_t *size, GLuint buffer)
 {
     TRACE("(%p, %p, %u)\n", dptr, size, buffer);
+    buffer = gl_host_name(GL_ARRAY_BUFFER, buffer);
     return pcuGLMapBufferObject(dptr, size, buffer);
 }
 
 CUresult WINAPI wine_cuGLMapBufferObjectAsync(CUdeviceptr *dptr, size_t *size, GLuint buffer, CUstream hStream)
 {
     TRACE("(%p, %p, %u, %p)\n", dptr, size,  buffer, hStream);
+    buffer = gl_host_name(GL_ARRAY_BUFFER, buffer);
     return pcuGLMapBufferObjectAsync(dptr, size,  buffer, hStream);
 }
 
 CUresult WINAPI wine_cuGLMapBufferObjectAsync_v2(CUdeviceptr *dptr, size_t *size, GLuint buffer, CUstream hStream)
 {
     TRACE("(%p, %p, %u, %p)\n", dptr, size,  buffer, hStream);
+    buffer = gl_host_name(GL_ARRAY_BUFFER, buffer);
     return pcuGLMapBufferObjectAsync_v2(dptr, size,  buffer, hStream);
 }
 
 CUresult WINAPI wine_cuGLMapBufferObject_v2(CUdeviceptr *dptr, size_t *size, GLuint buffer)
 {
     TRACE("(%p, %p, %u)\n", dptr, size, buffer);
+    buffer = gl_host_name(GL_ARRAY_BUFFER, buffer);
     return pcuGLMapBufferObject_v2(dptr, size, buffer);
 }
 
 CUresult WINAPI wine_cuGLRegisterBufferObject(GLuint buffer)
 {
     TRACE("(%u)\n", buffer);
+    buffer = gl_host_name(GL_ARRAY_BUFFER, buffer);
     return pcuGLRegisterBufferObject(buffer);
 }
 
 CUresult WINAPI wine_cuGLSetBufferObjectMapFlags(GLuint buffer, unsigned int Flags)
 {
     TRACE("(%u, %u)\n", buffer, Flags);
+    buffer = gl_host_name(GL_ARRAY_BUFFER, buffer);
     return pcuGLSetBufferObjectMapFlags(buffer, Flags);
 }
 
 CUresult WINAPI wine_cuGLUnmapBufferObject(GLuint buffer)
 {
     TRACE("(%u)\n", buffer);
+    buffer = gl_host_name(GL_ARRAY_BUFFER, buffer);
     return pcuGLUnmapBufferObject(buffer);
 }
 
 CUresult WINAPI wine_cuGLUnmapBufferObjectAsync(GLuint buffer, CUstream hStream)
 {
     TRACE("(%u, %p)\n", buffer, hStream);
+    buffer = gl_host_name(GL_ARRAY_BUFFER, buffer);
     return pcuGLUnmapBufferObjectAsync(buffer, hStream);
 }
 
 CUresult WINAPI wine_cuGLUnregisterBufferObject(GLuint buffer)
 {
     TRACE("(%u)\n", buffer);
+    buffer = gl_host_name(GL_ARRAY_BUFFER, buffer);
     return pcuGLUnregisterBufferObject(buffer);
 }
 
@@ -2099,12 +2225,14 @@ CUresult WINAPI wine_cuGetExportTable(const void **table, const CUuuid *id)
 CUresult WINAPI wine_cuGraphicsGLRegisterBuffer(CUgraphicsResource *pCudaResource, GLuint buffer, unsigned int Flags)
 {
     TRACE("(%p, %u, %u)\n", pCudaResource, buffer, Flags);
+    buffer = gl_host_name(GL_ARRAY_BUFFER, buffer);
     return pcuGraphicsGLRegisterBuffer(pCudaResource, buffer, Flags);
 }
 
 CUresult WINAPI wine_cuGraphicsGLRegisterImage(CUgraphicsResource *pCudaResource, GLuint image, GLenum target, unsigned int Flags)
 {
     TRACE("(%p, %d, %d, %d)\n", pCudaResource, image, target, Flags);
+    image = gl_host_name(target, image);
     return pcuGraphicsGLRegisterImage(pCudaResource, image, target, Flags);
 }
 
@@ -3528,12 +3656,14 @@ CUresult WINAPI wine_cuEventRecord_ptsz(CUevent hEvent, CUstream hStream)
 CUresult WINAPI wine_cuGLMapBufferObjectAsync_v2_ptsz(CUdeviceptr *dptr, size_t *size, GLuint buffer, CUstream hStream)
 {
     TRACE("(%p, %p, %u, %p)\n", dptr, size,  buffer, hStream);
+    buffer = gl_host_name(GL_ARRAY_BUFFER, buffer);
     return pcuGLMapBufferObjectAsync_v2_ptsz(dptr, size,  buffer, hStream);
 }
 
 CUresult WINAPI wine_cuGLMapBufferObject_v2_ptds(CUdeviceptr *dptr, size_t *size, GLuint buffer)
 {
     TRACE("(%p, %p, %u)\n", dptr, size, buffer);
+    buffer = gl_host_name(GL_ARRAY_BUFFER, buffer);
     return pcuGLMapBufferObject_v2_ptds(dptr, size, buffer);
 }
 
