@@ -2067,6 +2067,8 @@ static void *gl_host_proc(const char *name)
     }
     if (egl_gpa) proc = egl_gpa(name);
     if (!proc && glx_gpa) proc = glx_gpa(name);
+    if (!proc)
+        WARN("Failed to resolve OpenGL function %s\n", name);
     return proc;
 }
 
@@ -2090,9 +2092,21 @@ static GLuint gl_host_name(GLenum target, GLuint name)
     {
         const char *env = getenv("NVCUDA_GL_NAME_TRANSLATION");
         disabled = env && env[0] == '0';
+        if (disabled)
+            TRACE("GL name translation disabled by environment\n");
     }
-    if (disabled || !name || !query) return name;
-    if (!(opengl32 = GetModuleHandleA("opengl32.dll"))) return name;
+    if (disabled || !name)
+        return name;
+    if (!query)
+    {
+        WARN("Invalid GL binding query for target %#x\n", target);
+        return name;
+    }
+    if (!(opengl32 = GetModuleHandleA("opengl32.dll")))
+    {
+        ERR("opengl32.dll not loaded, cannot translate GL name\n");
+        return name;
+    }
 
     if (target == GL_RENDERBUFFER)
     {
