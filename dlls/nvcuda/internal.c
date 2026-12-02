@@ -39,6 +39,7 @@
 #include "wine/debug.h"
 #include "wine/list.h"
 #include "wine/server.h"
+#include "ddk/d3dkmthk.h"
 #include "cuda.h"
 #include "nvcuda.h"
 #include "encryption.h"
@@ -95,54 +96,257 @@ void cuda_process_tls_callbacks(DWORD reason)
     LeaveCriticalSection( &tls_callback_section );
 }
 
-#define IOCTL_SHARED_GPU_RESOURCE_GET_UNIX_RESOURCE CTL_CODE(FILE_DEVICE_VIDEO, 3, METHOD_BUFFERED, FILE_READ_ACCESS)
-#define IOCTL_SHARED_GPU_RESOURCE_GETKMT CTL_CODE(FILE_DEVICE_VIDEO, 2, METHOD_BUFFERED, FILE_READ_ACCESS)
-
-HANDLE get_shared_resource_kmt_handle(HANDLE shared_resource)
+int get_shared_resource_fd(HANDLE shared_resource, UINT type, const LUID *luid, BOOL is_semaphore)
 {
-    IO_STATUS_BLOCK iosb;
-    obj_handle_t kmt_handle;
+    D3DKMT_OPENADAPTERFROMLUID adapter = {0};
+    D3DKMT_CREATEDEVICE create_device = {0};
+    D3DKMT_DESTROYDEVICE destroy_device = {0};
+    D3DKMT_CLOSEADAPTER close_adapter = {0};
+    D3DKMT_DESTROYALLOCATION2 destroy_resource = {0};
+    D3DKMT_DESTROYKEYEDMUTEX destroy_mutex = {0};
+    D3DKMT_DESTROYSYNCHRONIZATIONOBJECT destroy_sync = {0};
+    D3DKMT_FD_DESC_WINE fd_desc = {0};
+    D3DKMT_ESCAPE escape = {0};
 
-    if (NtDeviceIoControlFile(shared_resource, NULL, NULL, NULL, &iosb, IOCTL_SHARED_GPU_RESOURCE_GETKMT,
-            NULL, 0, &kmt_handle, sizeof(kmt_handle)))
-    {
-        ERR("NtDeviceIoControlFile failed for kmt object %p\n", shared_resource);
-        return INVALID_HANDLE_VALUE;
-    }
+    D3DDDI_OPENALLOCATIONINFO2 *allocations = NULL;
+    void *runtime_data = NULL;
+    void *resource_data = NULL;
+    void *total_data = NULL;
 
-    return wine_server_ptr_handle(kmt_handle);
-}
+    D3DKMT_HANDLE resource = 0;
+    D3DKMT_HANDLE keyed_mutex = 0;
+    D3DKMT_HANDLE sync_object = 0;
 
-int get_shared_resource_fd(HANDLE win32_handle)
-{
-    IO_STATUS_BLOCK iosb;
-    obj_handle_t unix_resource;
+    UINT runtime_size = 0;
+    UINT resource_size = 0;
+    UINT total_size = 0;
+    UINT allocation_count = 0;
+
+    int fd = -1;
     NTSTATUS status;
-    int unix_fd = -1;
-    HANDLE new_handle = NULL;
 
-    if(NtDuplicateObject(NtCurrentProcess(), win32_handle, NtCurrentProcess(), &new_handle, 0, 0, DUPLICATE_SAME_ACCESS))
+    /*
+     * Open the synchronization object or resource.
+     */
+    if (is_semaphore)
     {
-       ERR("NtDuplicateObject failed to create handle for %p\n", win32_handle);
-       return -1;
+        D3DKMT_OPENSYNCOBJECTFROMNTHANDLE open_sync = {0};
+
+        open_sync.hNtHandle = shared_resource;
+
+        if ((status = D3DKMTOpenSyncObjectFromNtHandle(&open_sync)))
+        {
+            ERR("D3DKMTOpenSyncObjectFromNtHandle failed with status 0x%08x\n", status);
+            goto done;
+        }
+
+        sync_object = open_sync.hSyncObject;
+    }
+    else
+    {
+        adapter.AdapterLuid = *luid;
+
+        if ((status = D3DKMTOpenAdapterFromLuid(&adapter)))
+        {
+            ERR("D3DKMTOpenAdapterFromLuid failed with status 0x%08x\n", status);
+            goto done;
+        }
+
+        create_device.hAdapter = adapter.hAdapter;
+
+        if ((status = D3DKMTCreateDevice(&create_device)))
+        {
+            ERR("D3DKMTCreateDevice failed with status 0x%08x\n", status);
+            goto done;
+        }
+
+        /*
+         * Query the resource before opening it.
+         */
+        if (type == CU_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32)
+        {
+            D3DKMT_QUERYRESOURCEINFOFROMNTHANDLE query = {0};
+
+            query.hDevice = create_device.hDevice;
+            query.hNtHandle = shared_resource;
+
+            if ((status = D3DKMTQueryResourceInfoFromNtHandle(&query)))
+            {
+                ERR("D3DKMTQueryResourceInfoFromNtHandle failed with status 0x%08x\n", status);
+                goto done;
+            }
+
+            runtime_size = query.PrivateRuntimeDataSize;
+            resource_size = query.ResourcePrivateDriverDataSize;
+            total_size = query.TotalPrivateDriverDataSize;
+            allocation_count = query.NumAllocations;
+        }
+        else if (type == CU_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_KMT)
+        {
+            D3DKMT_QUERYRESOURCEINFO query = {0};
+
+            query.hDevice = create_device.hDevice;
+            query.hGlobalShare = (D3DKMT_HANDLE)(ULONG_PTR)shared_resource;
+
+            if ((status = D3DKMTQueryResourceInfo(&query)))
+            {
+                ERR("D3DKMTQueryResourceInfo failed with status 0x%08x\n", status);
+                goto done;
+            }
+
+            runtime_size = query.PrivateRuntimeDataSize;
+            resource_size = query.ResourcePrivateDriverDataSize;
+            total_size = query.TotalPrivateDriverDataSize;
+            allocation_count = query.NumAllocations;
+        }
+        else
+            goto done;
+
+        if (!allocation_count)
+        {
+            ERR("D3DKMTQueryResourceInfo returned zero allocations\n");
+            goto done;
+        }
+
+        allocations = calloc(allocation_count, sizeof(*allocations));
+        runtime_data = calloc(1, runtime_size ? runtime_size : 1);
+        resource_data = resource_size ? calloc(1, resource_size) : NULL;
+        total_data = calloc(1, total_size ? total_size : 1);
+
+        if (!allocations || !runtime_data || !total_data || (resource_size && !resource_data))
+        {
+            ERR("Failed to allocate memory for resource query\n");
+            status = STATUS_NO_MEMORY;
+            goto done;
+        }
+
+        /*
+         * Open the resource using the appropriate handle type.
+         */
+        if (type == CU_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32)
+        {
+            D3DKMT_OPENRESOURCEFROMNTHANDLE open = {0};
+
+            open.hDevice = create_device.hDevice;
+            open.hNtHandle = shared_resource;
+            open.NumAllocations = allocation_count;
+            open.pOpenAllocationInfo2 = allocations;
+            open.PrivateRuntimeDataSize = runtime_size;
+            open.pPrivateRuntimeData = runtime_data;
+            open.ResourcePrivateDriverDataSize = resource_size;
+            open.pResourcePrivateDriverData = resource_data;
+            open.TotalPrivateDriverDataBufferSize = total_size;
+            open.pTotalPrivateDriverDataBuffer = total_data;
+
+            if ((status = D3DKMTOpenResourceFromNtHandle(&open)))
+            {
+                ERR("D3DKMTOpenResourceFromNtHandle failed with status 0x%08x\n", status);
+                goto done;
+            }
+
+            resource = open.hResource;
+            keyed_mutex = open.hKeyedMutex;
+            sync_object = open.hSyncObject;
+        }
+        else
+        {
+            D3DKMT_OPENRESOURCE open = {0};
+
+            open.hDevice = create_device.hDevice;
+            open.hGlobalShare = (D3DKMT_HANDLE)(ULONG_PTR)shared_resource;
+            open.NumAllocations = allocation_count;
+            open.pOpenAllocationInfo2 = allocations;
+            open.PrivateRuntimeDataSize = runtime_size;
+            open.pPrivateRuntimeData = runtime_data;
+            open.ResourcePrivateDriverDataSize = resource_size;
+            open.pResourcePrivateDriverData = resource_data;
+            open.TotalPrivateDriverDataBufferSize = total_size;
+            open.pTotalPrivateDriverDataBuffer = total_data;
+
+            if ((status = D3DKMTOpenResource2(&open)))
+            {
+                ERR("D3DKMTOpenResource2 failed with status 0x%08x\n", status);
+                goto done;
+            }
+
+            resource = open.hResource;
+        }
     }
 
-    if (NtDeviceIoControlFile(new_handle, NULL, NULL, NULL, &iosb, IOCTL_SHARED_GPU_RESOURCE_GET_UNIX_RESOURCE,
-                              NULL, 0, &unix_resource, sizeof(unix_resource)))
+    /*
+     * Check the backing FD type first, as required by Wine's escape API.
+     */
+    escape.Type = D3DKMT_ESCAPE_GET_FD_DESC_WINE;
+    escape.hContext = is_semaphore ? sync_object : resource;
+    escape.pPrivateDriverData = &fd_desc;
+    escape.PrivateDriverDataSize = sizeof(fd_desc);
+
+    if ((status = D3DKMTEscape(&escape)))
     {
-        ERR("NtDeviceIoControlFile failed for handle %p\n", new_handle);
-        return -1;
+        ERR("D3DKMTEscape type %#x failed with status %#x\n", escape.Type, status);
+        goto done;
     }
 
-    status = wine_server_handle_to_fd(wine_server_ptr_handle(unix_resource), FILE_READ_DATA, &unix_fd, NULL);
-    if (status != STATUS_SUCCESS || unix_fd < 0)
+    /*
+     * CUDA OPAQUE_FD requires an opaque FD, not a DMA-BUF FD.
+     */
+    if (fd_desc.Type != D3DKMT_FD_OPAQUE_WINE)
     {
-        ERR("Failed to convert Unix resource to FD for handle %p - Status: 0x%x\n", win32_handle, status);
-        return -1;
+        ERR("D3DKMTEscape returned FD type %#x, expected OPAQUE\n", fd_desc.Type);
+        goto done;
     }
-    NtClose(wine_server_ptr_handle(unix_resource));
 
-    return unix_fd;
+    escape.Type = D3DKMT_ESCAPE_GET_UNIX_FD_WINE;
+    escape.pPrivateDriverData = &fd;
+    escape.PrivateDriverDataSize = sizeof(fd);
+
+    if ((status = D3DKMTEscape(&escape)))
+    {
+        ERR("D3DKMTEscape type %#x failed with status %#x\n", escape.Type, status);
+        fd = -1;
+    }
+
+done:
+    /*
+     * Release temporary D3DKMT objects.
+     */
+    if (sync_object)
+    {
+        destroy_sync.hSyncObject = sync_object;
+        D3DKMTDestroySynchronizationObject(&destroy_sync);
+    }
+
+    if (keyed_mutex)
+    {
+        destroy_mutex.hKeyedMutex = keyed_mutex;
+        D3DKMTDestroyKeyedMutex(&destroy_mutex);
+    }
+
+    if (resource)
+    {
+        destroy_resource.hDevice = create_device.hDevice;
+        destroy_resource.hResource = resource;
+        D3DKMTDestroyAllocation2(&destroy_resource);
+    }
+
+    if (create_device.hDevice)
+    {
+        destroy_device.hDevice = create_device.hDevice;
+        D3DKMTDestroyDevice(&destroy_device);
+    }
+
+    if (adapter.hAdapter)
+    {
+        close_adapter.hAdapter = adapter.hAdapter;
+        D3DKMTCloseAdapter(&close_adapter);
+    }
+
+    free(allocations);
+    free(runtime_data);
+    free(resource_data);
+    free(total_data);
+
+    return fd;
 }
 
 static const CUuuid UUID_Relay1                     = {{0x6B, 0xD5, 0xFB, 0x6C, 0x5B, 0xF4, 0xE7, 0x4A,
