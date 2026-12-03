@@ -163,7 +163,8 @@ int get_shared_resource_fd(HANDLE shared_resource, UINT type, const LUID *luid, 
         /*
          * Query the resource before opening it.
          */
-        if (type == CU_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32)
+        if (type == CU_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32 ||
+            type == CU_EXTERNAL_MEMORY_HANDLE_TYPE_D3D12_RESOURCE)
         {
             D3DKMT_QUERYRESOURCEINFOFROMNTHANDLE query = {0};
 
@@ -223,7 +224,8 @@ int get_shared_resource_fd(HANDLE shared_resource, UINT type, const LUID *luid, 
         /*
          * Open the resource using the appropriate handle type.
          */
-        if (type == CU_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32)
+        if (type == CU_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32 ||
+            type == CU_EXTERNAL_MEMORY_HANDLE_TYPE_D3D12_RESOURCE)
         {
             D3DKMT_OPENRESOURCEFROMNTHANDLE open = {0};
 
