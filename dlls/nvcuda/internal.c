@@ -130,17 +130,34 @@ int get_shared_resource_fd(HANDLE shared_resource, UINT type, const LUID *luid, 
      */
     if (is_semaphore)
     {
-        D3DKMT_OPENSYNCOBJECTFROMNTHANDLE open_sync = {0};
-
-        open_sync.hNtHandle = shared_resource;
-
-        if ((status = D3DKMTOpenSyncObjectFromNtHandle(&open_sync)))
+        if (type == CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32_KMT)
         {
-            ERR("D3DKMTOpenSyncObjectFromNtHandle failed with status 0x%08x\n", status);
-            goto done;
-        }
+            D3DKMT_OPENSYNCHRONIZATIONOBJECT open_sync = {0};
 
-        sync_object = open_sync.hSyncObject;
+            open_sync.hSharedHandle = (D3DKMT_HANDLE)(ULONG_PTR)shared_resource;
+
+            if ((status = D3DKMTOpenSynchronizationObject(&open_sync)))
+            {
+                ERR("D3DKMTOpenSynchronizationObject failed with status 0x%08x\n", status);
+                goto done;
+            }
+
+            sync_object = open_sync.hSyncObject;
+        }
+        else
+        {
+            D3DKMT_OPENSYNCOBJECTFROMNTHANDLE open_sync = {0};
+
+            open_sync.hNtHandle = shared_resource;
+
+            if ((status = D3DKMTOpenSyncObjectFromNtHandle(&open_sync)))
+            {
+                ERR("D3DKMTOpenSyncObjectFromNtHandle failed with status 0x%08x\n", status);
+                goto done;
+            }
+
+            sync_object = open_sync.hSyncObject;
+        }
     }
     else
     {

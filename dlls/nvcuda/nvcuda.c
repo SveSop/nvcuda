@@ -4391,24 +4391,20 @@ CUresult WINAPI wine_cuImportExternalMemory(void *extMem_out, const CUDA_EXTERNA
     unsigned int nodeMask;
 
     TRACE("(%p, %p)\n", extMem_out, memHandleDesc);
-    FIXME("type %u, handle %p, size %llu, flags %#x\n",
-      linuxHandleDesc.type,
-      linuxHandleDesc.handle.win32.handle,
-      linuxHandleDesc.size,
-      linuxHandleDesc.flags);
-
-    if (linuxHandleDesc.type != CU_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32 &&
+    
+    /* Relay directly to libcuda in case of non _WIN32 types
+    *  The D3D11 types is not handled currently, and will fail for now. 
+    */
+   if (linuxHandleDesc.type != CU_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32 &&
         linuxHandleDesc.type != CU_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_KMT &&
         linuxHandleDesc.type != CU_EXTERNAL_MEMORY_HANDLE_TYPE_D3D12_HEAP &&
         linuxHandleDesc.type != CU_EXTERNAL_MEMORY_HANDLE_TYPE_D3D12_RESOURCE)
         return pcuImportExternalMemory(extMem_out, memHandleDesc);
 
-    ret = pcuCtxGetDevice(&device);
-    if (ret != CUDA_SUCCESS)
+    if ((ret = pcuCtxGetDevice(&device)))
         return ret;
 
-    ret = wine_cuDeviceGetLuid((char *)&luid, &nodeMask, device);
-    if (ret != CUDA_SUCCESS)
+    if ((ret = wine_cuDeviceGetLuid((char *)&luid, &nodeMask, device)))
         return ret;
 
     fd = get_shared_resource_fd(linuxHandleDesc.handle.win32.handle, linuxHandleDesc.type, &luid, FALSE);
@@ -4424,10 +4420,8 @@ CUresult WINAPI wine_cuImportExternalMemory(void *extMem_out, const CUDA_EXTERNA
 
     ret = pcuImportExternalMemory(extMem_out, &linuxHandleDesc);
 
-    /*
-     * CUDA owns the FD after successful import.
-     */
-    if (ret != CUDA_SUCCESS)
+    /* If call fails, close FD since CUDA will not have taken ownership */
+    if (ret)
     {
         ERR("Failed to import external memory: %d\n", ret);
         close(fd);
@@ -4454,56 +4448,25 @@ CUresult WINAPI wine_cuDestroyExternalMemory(void *extMem)
     return pcuDestroyExternalMemory(extMem);
 }
 
-static pthread_mutex_t semMutex = PTHREAD_MUTEX_INITIALIZER;
-static int semCounter = 0;
-static CUexternalSemaphore semList[4] = {0};
-
-static void semaphoreHandling(CUexternalSemaphore *extSem_out)
-{
-    pthread_mutex_lock(&semMutex);
-    if(semCounter >= 4) semCounter = 0;
-    if(semList[semCounter])
-    {
-        CUresult ret = pcuDestroyExternalSemaphore(semList[semCounter]);
-        if(ret) FIXME("Failed to destroy semaphore: %p: %d\n", semList[semCounter], ret);
-    }
-
-    semList[semCounter] = *extSem_out;
-    semCounter++;
-    pthread_mutex_unlock(&semMutex);
-}
-
 CUresult WINAPI wine_cuImportExternalSemaphore(CUexternalSemaphore *extSem_out, const CUDA_EXTERNAL_SEMAPHORE_HANDLE_DESC *semHandleDesc)
 {
     CUDA_EXTERNAL_SEMAPHORE_HANDLE_DESC linuxHandleDesc = *semHandleDesc;
     CUdevice device;
+    CUresult ret;
+    int fd;
     LUID luid;
     unsigned int nodeMask;
-    int fd;
-    BOOL is_kmt = FALSE;
-    CUresult ret;
-
+    
     TRACE("(%p, %p, %d)\n", extSem_out, semHandleDesc, semHandleDesc->type);
 
-    switch (linuxHandleDesc.type)
-    {
-        case CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32:
-            linuxHandleDesc.type = CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD;
-            break;
-
-        case CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32_KMT:
-            is_kmt = TRUE;
-            linuxHandleDesc.type = CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD;
-            break;
-
-        case CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_D3D12_FENCE:
-        case CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_TIMELINE_SEMAPHORE_WIN32:
-            linuxHandleDesc.type = CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_TIMELINE_SEMAPHORE_FD;
-            break;
-
-        default:
-            goto import;
-    }
+    /* Relay directly to libcuda in case of non _WIN32 types
+    *  The D3D11 types is not handled currently, and will fail for now. 
+    */
+    if (linuxHandleDesc.type != CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32 &&
+        linuxHandleDesc.type != CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32_KMT &&
+        linuxHandleDesc.type != CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_D3D12_FENCE &&
+        linuxHandleDesc.type != CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_TIMELINE_SEMAPHORE_WIN32)
+        return pcuImportExternalSemaphore(extSem_out, semHandleDesc);
 
     if ((ret = pcuCtxGetDevice(&device)))
         return ret;
@@ -4511,23 +4474,33 @@ CUresult WINAPI wine_cuImportExternalSemaphore(CUexternalSemaphore *extSem_out, 
     if ((ret = wine_cuDeviceGetLuid((char *)&luid, &nodeMask, device)))
         return ret;
 
-    fd = get_shared_resource_fd(semHandleDesc->handle.win32.handle, is_kmt, &luid, TRUE);
-    if (fd == -1)
+    fd = get_shared_resource_fd(linuxHandleDesc.handle.win32.handle, linuxHandleDesc.type, &luid, TRUE);
+
+    if (fd < 0)
         return CUDA_ERROR_INVALID_HANDLE;
 
     linuxHandleDesc.handle.fd = fd;
+    switch (linuxHandleDesc.type)
+    {
+        case CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32:
+        case CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32_KMT:
+            linuxHandleDesc.type = CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD;
+            break;
 
-import:
+        case CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_D3D12_FENCE:
+        case CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_TIMELINE_SEMAPHORE_WIN32:
+            linuxHandleDesc.type = CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_TIMELINE_SEMAPHORE_FD;
+            break;
+        default:
+            break;
+    }
+
     ret = pcuImportExternalSemaphore(extSem_out, &linuxHandleDesc);
 
-    if (!ret)
-        semaphoreHandling(extSem_out);
-    else
+    /* If call fails, close FD since CUDA will not have taken ownership */
+    if (ret)
     {
-        if (linuxHandleDesc.type == CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD ||
-            linuxHandleDesc.type == CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_TIMELINE_SEMAPHORE_FD)
-            close(linuxHandleDesc.handle.fd);
-
+        close(linuxHandleDesc.handle.fd);
         ERR("Returned error: %d\n", ret);
     }
 
