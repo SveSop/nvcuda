@@ -569,8 +569,8 @@ static CUresult (*pcuMemUnmap)(CUdeviceptr_v2 ptr, size_t size);
 static CUresult (*pcuStreamGetCaptureInfo)(CUstream hStream, CUstreamCaptureStatus *captureStatus_out, cuuint64_t *id_out);
 static CUresult (*pcuStreamGetCaptureInfo_ptsz)(CUstream hStream, CUstreamCaptureStatus *captureStatus_out, cuuint64_t *id_out);
 static CUresult (*pcuMemAddressReserve)(CUdeviceptr_v2 *ptr, size_t size, size_t alignment, CUdeviceptr_v2 addr, unsigned long long flags);
-static CUresult (*pcuMemExportToShareableHandle)(void* shareableHandle, void* handle, void* handleType, unsigned long long flags);
-static CUresult (*pcuMemGetAllocationPropertiesFromHandle)(void* prop, CUmemGenericAllocationHandle_v1 handle);
+static CUresult (*pcuMemExportToShareableHandle)(void* shareableHandle, CUmemGenericAllocationHandle handle, CUmemAllocationHandleType handleType, unsigned long long flags);
+static CUresult (*pcuMemGetAllocationPropertiesFromHandle)(void* prop, CUmemGenericAllocationHandle handle);
 static CUresult (*pcuMemImportFromShareableHandle)(void* handle, void* osHandle, void* shHandleType);
 static CUresult (*pcuDeviceGetNvSciSyncAttributes)(void *nvSciSyncAttrList, CUdevice_v1 dev, int flags);
 
@@ -4753,8 +4753,29 @@ CUresult WINAPI wine_cuStreamBeginCapture_ptsz(CUstream hStream)
 
 CUresult WINAPI wine_cuMemCreate(CUmemGenericAllocationHandle *handle, size_t size, const CUmemAllocationProp *prop, unsigned long long flags)
 {
+    CUresult ret;
+    CUmemAllocationProp native_prop;
+    native_prop = *prop;
+
     TRACE("(%p, %zu, %p, %llu)\n", handle, size, prop, flags);
-    return pcuMemCreate(handle, size, prop, flags);
+    if (native_prop.requestedHandleTypes & CU_MEM_HANDLE_TYPE_WIN32)
+    {
+        native_prop.requestedHandleTypes &= ~CU_MEM_HANDLE_TYPE_WIN32;
+        native_prop.requestedHandleTypes |= CU_MEM_HANDLE_TYPE_POSIX_FILE_DESCRIPTOR;
+        native_prop.win32HandleMetaData = NULL;
+
+        TRACE("Translating WIN32 handle type to POSIX_FILE_DESCRIPTOR\n");
+    }
+
+    ret = pcuMemCreate(handle, size, &native_prop, flags);
+    if(ret)
+    {
+        const char *errName = NULL;
+        pcuGetErrorName(ret, &errName);
+        TRACE("returned: %d - %s\n", ret, errName);
+    }
+    
+    return ret;
 }
 
 CUresult WINAPI wine_cuMemRelease(CUmemGenericAllocationHandle handle)
@@ -4805,9 +4826,38 @@ CUresult WINAPI wine_cuMemAddressReserve(CUdeviceptr_v2 *ptr, size_t size, size_
     return pcuMemAddressReserve(ptr, size, alignment, addr, flags);
 }
 
-CUresult WINAPI wine_cuMemExportToShareableHandle(void *shareableHandle, void *handle, void *handleType, unsigned long long flags)
+CUresult WINAPI wine_cuMemExportToShareableHandle(void *shareableHandle, CUmemGenericAllocationHandle handle, CUmemAllocationHandleType handleType, unsigned long long flags)
 {
-    TRACE("(%p, %p, %p, %llu)\n", shareableHandle, handle, handleType, flags);
+    CUresult ret;
+    HANDLE win32_handle;
+
+    TRACE("(%p, %llu, %d, %llu)\n", shareableHandle, handle, handleType, flags);
+
+    /* If the handle type is WIN32 - obtain this from wineserver */
+    if (handleType == CU_MEM_HANDLE_TYPE_WIN32)
+    {
+        int fd;
+        unsigned int nodeMask;
+        CUdevice device;
+        LUID luid;
+
+        if ((ret = pcuMemExportToShareableHandle(&fd, handle, CU_MEM_HANDLE_TYPE_POSIX_FILE_DESCRIPTOR, flags)))
+            return ret;
+
+        if ((ret = pcuCtxGetDevice(&device)))
+            return ret;
+
+        if ((ret = wine_cuDeviceGetLuid((char *)&luid, &nodeMask, device)))
+            return ret;
+
+        get_win32_d3dkmt_handle(&win32_handle, fd, &luid);
+        if (!win32_handle)
+            return CUDA_ERROR_INVALID_HANDLE;
+
+        *(HANDLE *)shareableHandle = win32_handle;
+        return CUDA_SUCCESS;
+    }
+
     return pcuMemExportToShareableHandle(shareableHandle, handle, handleType, flags);
 }
 

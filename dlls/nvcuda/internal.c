@@ -370,6 +370,94 @@ done:
     return fd;
 }
 
+
+void get_win32_d3dkmt_handle(HANDLE *win32_handle, int fd, const LUID *luid)
+{
+    D3DKMT_OPENADAPTERFROMLUID open_adapter = {0};
+    D3DKMT_CREATEDEVICE create_device = {0};
+    D3DKMT_CREATESTANDARDALLOCATION standard = {0};
+    D3DKMT_CREATEALLOCATION create = {0};
+    D3DDDI_ALLOCATIONINFO2 alloc = {0};
+    D3DKMT_DESTROYALLOCATION2 destroy = {0};
+    D3DKMT_DESTROYDEVICE destroy_device = {0};
+    D3DKMT_CLOSEADAPTER close_adapter = {0};
+    OBJECT_ATTRIBUTES attr;
+    D3DKMT_HANDLE resource = 0;
+    NTSTATUS status;
+
+    *win32_handle = NULL;
+
+    /* Open adapter */
+    open_adapter.AdapterLuid = *luid;
+    if ((status = D3DKMTOpenAdapterFromLuid(&open_adapter)))
+    {
+        ERR("D3DKMTOpenAdapterFromLuid failed: %#x\n", status);
+        goto done;
+    }
+
+    /* Create device */
+    create_device.hAdapter = open_adapter.hAdapter;
+    if ((status = D3DKMTCreateDevice(&create_device)))
+    {
+        ERR("D3DKMTCreateDevice failed: %#x\n", status);
+        goto done;
+    }
+
+    /* Create resource from FD */
+    standard.Type = D3DKMT_STANDARDALLOCATIONTYPE_UNIX_FD_WINE;
+    standard.FdDesc.Type = D3DKMT_FD_OPAQUE_WINE;
+
+    alloc.hSection = LongToHandle(fd);
+
+    create.hDevice = create_device.hDevice;
+    create.Flags.CreateResource = 1;
+    create.Flags.CreateShared = 1;
+    create.Flags.NtSecuritySharing = 1;
+    create.Flags.StandardAllocation = 1;
+    create.pStandardAllocation = &standard;
+    create.NumAllocations = 1;
+    create.pAllocationInfo2 = &alloc;
+
+    if ((status = D3DKMTCreateAllocation2(&create)))
+    {
+        ERR("D3DKMTCreateAllocation2 failed: %#x\n", status);
+        goto done;
+    }
+
+    resource = create.hResource;
+
+    /* Create shared handle */
+    InitializeObjectAttributes(&attr, NULL, 0, NULL, NULL);
+    if ((status = D3DKMTShareObjects(1, &resource, &attr, GENERIC_ALL, win32_handle)))
+    {
+        ERR("D3DKMTShareObjects failed: %#x\n", status);
+        *win32_handle = NULL;
+    }
+
+    /* Destroy our local resource representation */
+    destroy.hDevice = create_device.hDevice;
+    destroy.hResource = resource;
+    if ((status = D3DKMTDestroyAllocation2(&destroy)))
+        ERR("D3DKMTDestroyAllocation2 failed to destroy (%d): %#x\n", destroy.hResource, status);
+
+done:
+    close(fd);
+
+    if (create_device.hDevice)
+    {
+        destroy_device.hDevice = create_device.hDevice;
+        if ((status = D3DKMTDestroyDevice(&destroy_device)))
+            ERR("D3DKMTDestroyDevice failed: %#x\n", status);
+    }
+
+    if (open_adapter.hAdapter)
+    {
+        close_adapter.hAdapter = open_adapter.hAdapter;
+        if ((status = D3DKMTCloseAdapter(&close_adapter)))
+            ERR("D3DKMTCloseAdapter failed: %#x\n", status);
+    }
+}
+
 static const CUuuid UUID_Relay1                     = {{0x6B, 0xD5, 0xFB, 0x6C, 0x5B, 0xF4, 0xE7, 0x4A,
                                                         0x89, 0x87, 0xD9, 0x39, 0x12, 0xFD, 0x9D, 0xF9}};
                                                     // {6bd5fb6c-5bf4-e74a-8987-d93912fd9df9}
