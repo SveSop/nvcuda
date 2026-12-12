@@ -4423,6 +4423,7 @@ CUresult WINAPI wine_cuImportExternalMemory(void *extMem_out, const CUDA_EXTERNA
     /* Relay directly to libcuda if no win32/d3d12 resource is used (for now)*/
     if (linuxHandleDesc.type != CU_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32 &&
         linuxHandleDesc.type != CU_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_KMT &&
+        linuxHandleDesc.type != CU_EXTERNAL_MEMORY_HANDLE_TYPE_D3D12_HEAP &&
         linuxHandleDesc.type != CU_EXTERNAL_MEMORY_HANDLE_TYPE_D3D12_RESOURCE)
         return pcuImportExternalMemory(extMem_out, memHandleDesc);
 
