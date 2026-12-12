@@ -735,16 +735,6 @@ typedef struct _D3DKMT_QUERYVIDEOMEMORYINFO
     UINT                        PhysicalAdapterIndex;
 } D3DKMT_QUERYVIDEOMEMORYINFO;
 
-typedef enum _D3DKMT_SCHEDULINGPRIORITYCLASS
-{
-    D3DKMT_SCHEDULINGPRIORITYCLASS_IDLE         = 0,
-    D3DKMT_SCHEDULINGPRIORITYCLASS_BELOW_NORMAL = 1,
-    D3DKMT_SCHEDULINGPRIORITYCLASS_NORMAL       = 2,
-    D3DKMT_SCHEDULINGPRIORITYCLASS_ABOVE_NORMAL = 3,
-    D3DKMT_SCHEDULINGPRIORITYCLASS_HIGH         = 4,
-    D3DKMT_SCHEDULINGPRIORITYCLASS_REALTIME     = 5,
-} D3DKMT_SCHEDULINGPRIORITYCLASS;
-
 typedef enum _D3DKMT_QUEUEDLIMIT_TYPE
 {
     D3DKMT_SET_QUEUEDLIMIT_PRESENT = 1,
@@ -771,6 +761,7 @@ typedef enum _D3DKMT_FD_TYPE_WINE
     D3DKMT_FD_NONE_WINE    = 0,
     D3DKMT_FD_OPAQUE_WINE  = 1,
     D3DKMT_FD_DMA_BUF_WINE = 2,
+    D3DKMT_MACH_PORT_WINE  = 3,
 } D3DKMT_FD_TYPE_WINE;
 
 typedef struct _D3DKMT_FD_DESC_WINE
@@ -785,6 +776,14 @@ typedef struct _D3DKMT_FD_DESC_WINE
             INT Offset;
             INT Stride;
         } DUMMYSTRUCTNAME;
+        struct
+        {
+            UINT Format;
+            UINT Plane;
+            UINT Width;
+            UINT Height;
+            UINT Levels;
+        } DUMMYSTRUCTNAME2;
     } DUMMYUNIONNAME;
 } D3DKMT_FD_DESC_WINE;
 
@@ -805,6 +804,7 @@ typedef enum _D3DKMT_ESCAPETYPE
     D3DKMT_ESCAPE_SET_PRESENT_RECT_WINE  = 0x80000001,
     D3DKMT_ESCAPE_GET_FD_DESC_WINE       = 0x80000002, /* writes a `D3DKMT_FD_DESC_WINE` into caller-provided pPrivateDriverData */
     D3DKMT_ESCAPE_GET_UNIX_FD_WINE       = 0x80000003, /* writes the `int fd` unix file descriptor backing the D3DKMT object into pPrivateDriverData */
+    D3DKMT_ESCAPE_GET_MACH_PORT_WINE     = 0x80000004, /* writes the `mach_port_t port` macOS mach port backing the D3DKMT object into pPrivateDriverData */
 } D3DKMT_ESCAPETYPE;
 
 typedef struct _D3DKMT_ESCAPE
@@ -1030,6 +1030,11 @@ typedef struct _D3DKMT_CREATESTANDARDALLOCATIONFLAGS
 typedef enum _D3DKMT_STANDARDALLOCATIONTYPE
 {
     D3DKMT_STANDARDALLOCATIONTYPE_EXISTINGHEAP = 1,
+    /* Creates a resource / allocation from a Unix file descriptor or macOS mach port with:
+     *   - int fd / mach_port_t port passed in pAllocationInfo2->hSection.
+     *   - D3DKMT_FD_DESC_WINE passed in pAllocationInfo2->pPrivateDriverData.
+     */
+    D3DKMT_STANDARDALLOCATIONTYPE_UNIX_FD_WINE = 0x80000001,
 } D3DKMT_STANDARDALLOCATIONTYPE;
 
 typedef struct _D3DKMT_STANDARDALLOCATION_EXISTINGHEAP
@@ -1043,6 +1048,7 @@ typedef struct _D3DKMT_CREATESTANDARDALLOCATION
     union
     {
         D3DKMT_STANDARDALLOCATION_EXISTINGHEAP ExistingHeapData;
+        D3DKMT_FD_DESC_WINE                    FdDesc;
     };
     D3DKMT_CREATESTANDARDALLOCATIONFLAGS Flags;
 } D3DKMT_CREATESTANDARDALLOCATION;
@@ -1301,7 +1307,6 @@ NTSTATUS WINAPI D3DKMTQueryStatistics(D3DKMT_QUERYSTATISTICS *stats);
 NTSTATUS WINAPI D3DKMTQueryVideoMemoryInfo(D3DKMT_QUERYVIDEOMEMORYINFO *desc);
 NTSTATUS WINAPI D3DKMTReleaseKeyedMutex( D3DKMT_RELEASEKEYEDMUTEX *params );
 NTSTATUS WINAPI D3DKMTReleaseKeyedMutex2( D3DKMT_RELEASEKEYEDMUTEX2 *params );
-NTSTATUS WINAPI D3DKMTSetProcessSchedulingPriorityClass( HANDLE process, D3DKMT_SCHEDULINGPRIORITYCLASS priority );
 NTSTATUS WINAPI D3DKMTSetQueuedLimit(D3DKMT_SETQUEUEDLIMIT *desc);
 NTSTATUS WINAPI D3DKMTSetVidPnSourceOwner(const D3DKMT_SETVIDPNSOURCEOWNER *desc);
 NTSTATUS WINAPI D3DKMTShareObjects( UINT count, const D3DKMT_HANDLE *handles, OBJECT_ATTRIBUTES *attr, UINT access, HANDLE *handle );

@@ -560,8 +560,8 @@ static CUresult (*pcuGraphExecUpdate)(CUgraphExec hGraphExec, CUgraph hGraph, CU
 static CUresult (*pcuMemSetAccess)(CUdeviceptr_v2 ptr, size_t size, const void *desc, size_t count);
 static CUresult (*pcuStreamBeginCapture)(CUstream hStream);
 static CUresult (*pcuStreamBeginCapture_ptsz)(CUstream hStream);
-static CUresult (*pcuMemCreate)(CUmemGenericAllocationHandle_v1 *handle, size_t size, const void *prop, unsigned long long flags);
-static CUresult (*pcuMemRelease)(CUmemGenericAllocationHandle_v1 handle);
+static CUresult (*pcuMemCreate)(CUmemGenericAllocationHandle *handle, size_t size, const CUmemAllocationProp *prop, unsigned long long flags);
+static CUresult (*pcuMemRelease)(CUmemGenericAllocationHandle handle);
 static CUresult (*pcuMemAddressFree)(CUdeviceptr_v2 ptr, size_t size);
 static CUresult (*pcuMemGetAccess)(unsigned long long *flags, const void *location, CUdeviceptr_v2 ptr);
 static CUresult (*pcuMemMap)(CUdeviceptr_v2 ptr, size_t size, size_t offset, CUmemGenericAllocationHandle_v1 handle, unsigned long long flags);
@@ -689,7 +689,7 @@ static CUresult (*pcuGraphBatchMemOpNodeSetParams)(CUgraphNode hNode, const void
 static CUresult (*pcuGraphExecBatchMemOpNodeSetParams)(CUgraphExec graphExec, CUgraphNode node, const void *nodeParams);
 static CUresult (*pcuMemMapArrayAsync)(void* mapInfoList, unsigned int count, CUstream hStream);
 static CUresult (*pcuMemMapArrayAsync_ptsz)(void* mapInfoList, unsigned int count, CUstream hStream);
-static CUresult (*pcuMemRetainAllocationHandle)(CUmemGenericAllocationHandle_v1* handle, void* addr);
+static CUresult (*pcuMemRetainAllocationHandle)(CUmemGenericAllocationHandle *handle, void *addr);
 
 /* Cuda 12 */
 static CUresult (*pcuLibraryLoadData)(CUlibrary *library, const void *code, CUjit_option *jitOptions, void **jitOptionsValues, unsigned int numJitOptions,
@@ -1874,6 +1874,13 @@ CUresult WINAPI wine_cuDeviceGetAttribute(int *pi, CUdevice_attribute attrib, CU
         return ret;
     }
     else TRACE("(Device: %d, Attribute: %d) Value: (%d)\n", dev, attrib, *pi);
+
+    /* Return win32 as supported */
+    if(attrib == 104)
+    {
+        *pi = 1;
+        TRACE("Returning supported for attribute: %d\n", attrib);
+    }
 
     return ret;
 }
@@ -4479,30 +4486,6 @@ CUresult WINAPI wine_cuDestroyExternalMemory(void *extMem)
     return pcuDestroyExternalMemory(extMem);
 }
 
-static pthread_mutex_t semMutex = PTHREAD_MUTEX_INITIALIZER;
-static int semCounter = 0;
-static CUexternalSemaphore semList[4] = {0};
-
-static void semaphoreHandling(CUexternalSemaphore *extSem_out)
-{
-    pthread_mutex_lock(&semMutex);
-    if(semCounter >= 4) semCounter = 0;
-    if(semList[semCounter])
-    {
-        CUresult ret;
-        if ((ret = pcuDestroyExternalSemaphore(semList[semCounter])))
-        {
-            const char *errName = NULL;
-            pcuGetErrorName(ret, &errName);
-            FIXME("Failed to destroy semaphore: %p: %d - %s\n", semList[semCounter], ret, errName);
-        }
-    }
-
-    semList[semCounter] = *extSem_out;
-    semCounter++;
-    pthread_mutex_unlock(&semMutex);
-}
-
 CUresult WINAPI wine_cuImportExternalSemaphore(CUexternalSemaphore *extSem_out, const CUDA_EXTERNAL_SEMAPHORE_HANDLE_DESC *semHandleDesc)
 {
     CUDA_EXTERNAL_SEMAPHORE_HANDLE_DESC linuxHandleDesc = *semHandleDesc;
@@ -4516,22 +4499,14 @@ CUresult WINAPI wine_cuImportExternalSemaphore(CUexternalSemaphore *extSem_out, 
 
     TRACE("(%p, %p, %d)\n", extSem_out, semHandleDesc, semHandleDesc->type);
 
-    switch (linuxHandleDesc.type)
-    {
-        case CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32:
-            linuxHandleDesc.type = CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD;
-            break;
-        case CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32_KMT:
-            is_kmt = TRUE;
-            linuxHandleDesc.type = CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD;
-            break;
-        case CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_D3D12_FENCE:
-        case CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_TIMELINE_SEMAPHORE_WIN32:
-            linuxHandleDesc.type = CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_TIMELINE_SEMAPHORE_FD;
-            break;
-        default:
-            goto import;
-    }
+    /* Relay directly to libcuda in case of non _WIN32 types
+    *  The D3D11 types is not handled currently, and will fail for now. 
+    */
+    if (linuxHandleDesc.type != CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32 &&
+        linuxHandleDesc.type != CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32_KMT &&
+        linuxHandleDesc.type != CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_D3D12_FENCE &&
+        linuxHandleDesc.type != CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_TIMELINE_SEMAPHORE_WIN32)
+        return pcuImportExternalSemaphore(extSem_out, semHandleDesc);
 
     if ((ret = pcuCtxGetDevice(&device)))
     {
@@ -4552,18 +4527,28 @@ CUresult WINAPI wine_cuImportExternalSemaphore(CUexternalSemaphore *extSem_out, 
         return CUDA_ERROR_INVALID_HANDLE;
 
     linuxHandleDesc.handle.fd = fd;
+    
+    switch (linuxHandleDesc.type)
+    {
+        case CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32:
+        case CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32_KMT:
+            linuxHandleDesc.type = CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD;
+            break;
+        case CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_D3D12_FENCE:
+        case CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_TIMELINE_SEMAPHORE_WIN32:
+            linuxHandleDesc.type = CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_TIMELINE_SEMAPHORE_FD;
+            break;
+        default:
+            break;
+    }
 
-import:
     if ((ret = pcuImportExternalSemaphore(extSem_out, &linuxHandleDesc)))
     {
-        if (linuxHandleDesc.type == CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD ||
-            linuxHandleDesc.type == CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_TIMELINE_SEMAPHORE_FD)
-            close(linuxHandleDesc.handle.fd);
-
+        /* If call fails, close FD since CUDA will not have taken ownership */
         pcuGetErrorName(ret, &errName);
         ERR("cuImportExternalSemaphore() returned: %d - %s\n", ret, errName);
+        close(fd);
     }
-    else semaphoreHandling(extSem_out);
 
     return ret;
 }
@@ -4766,13 +4751,13 @@ CUresult WINAPI wine_cuStreamBeginCapture_ptsz(CUstream hStream)
     return pcuStreamBeginCapture_ptsz(hStream);
 }
 
-CUresult WINAPI wine_cuMemCreate(CUmemGenericAllocationHandle_v1 *handle, size_t size, const void *prop, unsigned long long flags)
+CUresult WINAPI wine_cuMemCreate(CUmemGenericAllocationHandle *handle, size_t size, const CUmemAllocationProp *prop, unsigned long long flags)
 {
     TRACE("(%p, %zu, %p, %llu)\n", handle, size, prop, flags);
     return pcuMemCreate(handle, size, prop, flags);
 }
 
-CUresult WINAPI wine_cuMemRelease(CUmemGenericAllocationHandle_v1 handle)
+CUresult WINAPI wine_cuMemRelease(CUmemGenericAllocationHandle handle)
 {
     TRACE("(%lld)\n", handle);
     return pcuMemRelease(handle);
@@ -4790,7 +4775,7 @@ CUresult WINAPI wine_cuMemGetAccess(unsigned long long *flags, const void *locat
     return pcuMemGetAccess(flags, location, ptr);
 }
 
-CUresult WINAPI wine_cuMemMap(CUdeviceptr_v2 ptr, size_t size, size_t offset, CUmemGenericAllocationHandle_v1 handle, unsigned long long flags)
+CUresult WINAPI wine_cuMemMap(CUdeviceptr_v2 ptr, size_t size, size_t offset, CUmemGenericAllocationHandle handle, unsigned long long flags)
 {
     TRACE("(" DEV_PTR ", %zu, %zu, %lld, %llu)\n", ptr, size, offset, handle, flags);
     return pcuMemMap(ptr, size, offset, handle, flags);
@@ -4820,13 +4805,13 @@ CUresult WINAPI wine_cuMemAddressReserve(CUdeviceptr_v2 *ptr, size_t size, size_
     return pcuMemAddressReserve(ptr, size, alignment, addr, flags);
 }
 
-CUresult WINAPI wine_cuMemExportToShareableHandle(void* shareableHandle, void* handle, void* handleType, unsigned long long flags)
+CUresult WINAPI wine_cuMemExportToShareableHandle(void *shareableHandle, void *handle, void *handleType, unsigned long long flags)
 {
     TRACE("(%p, %p, %p, %llu)\n", shareableHandle, handle, handleType, flags);
     return pcuMemExportToShareableHandle(shareableHandle, handle, handleType, flags);
 }
 
-CUresult WINAPI wine_cuMemGetAllocationPropertiesFromHandle(void* prop, CUmemGenericAllocationHandle_v1 handle)
+CUresult WINAPI wine_cuMemGetAllocationPropertiesFromHandle(CUmemAllocationProp *prop, CUmemGenericAllocationHandle handle)
 {
     TRACE("(%p, %llu)\n", prop, handle);
     return pcuMemGetAllocationPropertiesFromHandle(prop, handle);
@@ -5528,19 +5513,19 @@ CUresult WINAPI wine_cuGraphExecBatchMemOpNodeSetParams(CUgraphExec graphExec, C
     return pcuGraphExecBatchMemOpNodeSetParams(graphExec, node, nodeParams);
 }
 
-CUresult WINAPI wine_cuMemMapArrayAsync(void* mapInfoList, unsigned int count, CUstream hStream)
+CUresult WINAPI wine_cuMemMapArrayAsync(void *mapInfoList, unsigned int count, CUstream hStream)
 {
     TRACE("(%p, %u, %p)\n", mapInfoList, count, hStream);
     return pcuMemMapArrayAsync(mapInfoList, count, hStream);
 }
 
-CUresult WINAPI wine_cuMemMapArrayAsync_ptsz(void* mapInfoList, unsigned int count, CUstream hStream)
+CUresult WINAPI wine_cuMemMapArrayAsync_ptsz(void *mapInfoList, unsigned int count, CUstream hStream)
 {
     TRACE("(%p, %u, %p)\n", mapInfoList, count, hStream);
     return pcuMemMapArrayAsync_ptsz(mapInfoList, count, hStream);
 }
 
-CUresult WINAPI wine_cuMemRetainAllocationHandle(CUmemGenericAllocationHandle_v1* handle, void* addr)
+CUresult WINAPI wine_cuMemRetainAllocationHandle(CUmemGenericAllocationHandle *handle, void *addr)
 {
     TRACE("(%p, %p)\n", handle, addr);
     return pcuMemRetainAllocationHandle(handle, addr);
@@ -6401,21 +6386,21 @@ CUresult WINAPI wine_cuMemcpy3DBatchAsync_v2_ptsz(size_t numParams, CUDA_MEMCPY3
 
 CUresult WINAPI wine_cuMemGetDefaultMemPool(CUmemoryPool* pool_out, CUmemLocation* location, CUmemAllocationType type)
 {
-    TRACE("(%p, %p, %p)\n", pool_out, location, type);
+    TRACE("(%p, %p, %d)\n", pool_out, location, type);
     CHECK_FUNCPTR(cuMemGetDefaultMemPool);
     return pcuMemGetDefaultMemPool(pool_out, location, type);
 }
 
 CUresult WINAPI wine_cuMemGetMemPool(CUmemoryPool* pool_out, CUmemLocation* location, CUmemAllocationType type)
 {
-    TRACE("(%p, %p, %p)\n", pool_out, location, type);
+    TRACE("(%p, %p, %d)\n", pool_out, location, type);
     CHECK_FUNCPTR(cuMemGetMemPool);
     return pcuMemGetMemPool(pool_out, location, type);
 }
 
 CUresult WINAPI wine_cuMemSetMemPool(CUmemLocation* location, CUmemAllocationType type, CUmemoryPool pool)
 {
-    TRACE("(%p, %p, %p)\n", location, type, pool);
+    TRACE("(%p, %d, %p)\n", location, type, pool);
     CHECK_FUNCPTR(cuMemSetMemPool);
     return pcuMemSetMemPool(location, type, pool);
 }
