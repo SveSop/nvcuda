@@ -2906,7 +2906,7 @@ CUresult WINAPI wine_cuMipmappedArrayGetLevel(CUarray *pLevelArray, CUmipmappedA
 
 CUresult WINAPI wine_cuModuleGetFunction(CUfunction *hfunc, CUmodule hmod, const char *name)
 {
-    TRACE("(%p, %p, %s)\n", hfunc, hmod, name);
+    TRACE("(%p, %p, %s)\n", hfunc, hmod, debugstr_a(name));
     return pcuModuleGetFunction(hfunc, hmod, name);
 }
 
