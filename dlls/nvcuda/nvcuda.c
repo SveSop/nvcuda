@@ -1864,9 +1864,16 @@ CUresult WINAPI wine_cuDeviceGet(CUdevice *device, int ordinal)
 
 CUresult WINAPI wine_cuDeviceGetAttribute(int *pi, CUdevice_attribute attrib, CUdevice dev)
 {
-    CUresult ret = pcuDeviceGetAttribute(pi, attrib, dev);
-    if(ret != CUDA_SUCCESS) TRACE("Attribute: %d, Returned error: %d\n", attrib, ret);
+    CUresult ret;
+    if ((ret = pcuDeviceGetAttribute(pi, attrib, dev)))
+    {
+        const char *errName = NULL;
+        pcuGetErrorName(ret, &errName);
+        ERR("Attribute: %d, Returned error: %d - %s\n", attrib, ret, errName);
+        return ret;
+    }
     else TRACE("(Device: %d, Attribute: %d) Value: (%d)\n", dev, attrib, *pi);
+
     return ret;
 }
 
@@ -2938,6 +2945,7 @@ CUresult WINAPI wine_cuModuleLoad(CUmodule *module, const char *fname)
 {
     WCHAR filenameW[MAX_PATH];
     char *unix_name;
+    CUresult ret;
 
     TRACE("(%p, %s)\n", module, fname);
 
@@ -2947,7 +2955,12 @@ CUresult WINAPI wine_cuModuleLoad(CUmodule *module, const char *fname)
     MultiByteToWideChar(CP_ACP, 0, fname, -1, filenameW, ARRAY_SIZE(filenameW));
     unix_name = wine_get_unix_file_name( filenameW );
 
-    CUresult ret = pcuModuleLoad(module, unix_name);
+    if ((ret = pcuModuleLoad(module, unix_name)))
+    {
+        const char *errName = NULL;
+        pcuGetErrorName(ret, &errName);
+        ERR("Returned: %d - %s\n", ret, errName);
+    }
     HeapFree(GetProcessHeap(), 0, unix_name);
     return ret;
 }
@@ -3548,10 +3561,17 @@ CUresult WINAPI wine_cuWGLGetDevice(CUdevice_v1 *pDevice, void *hGpu)
 {
     // This function does not appear in the LINUX api version
     CUdevice dev;
+    CUresult ret;
 
     FIXME("(%p, %p) - semi-stub\n", pDevice, hGpu);
-    CUresult ret = pcuDeviceGet(&dev, 0);
-    if (ret) return ret;
+
+    if ((ret = pcuDeviceGet(&dev, 0)))
+    {
+        const char *errName = NULL;
+        pcuGetErrorName(ret, &errName);
+        ERR("Returned: %d - %s\n", ret, errName);
+        return ret;
+    }
 
     if (pDevice)
         *pDevice = dev;
@@ -4140,14 +4160,19 @@ CUresult WINAPI wine_cuStreamWriteValue64_ptsz(CUstream stream, CUdeviceptr_v2 a
 CUresult WINAPI wine_cuDeviceGetUuid(CUuuid *uuid, CUdevice dev)
 {
     char buffer[128];
+    CUresult ret;
 
-    CUresult ret = pcuDeviceGetUuid(uuid, dev);
-    if(ret == CUDA_SUCCESS)
+    if ((ret = pcuDeviceGetUuid(uuid, dev)))
     {
-        TRACE("(UUID: %s, Device: %d)\n", cuda_print_uuid(uuid, buffer, sizeof(buffer)), dev);
+        const char *errName = NULL;
+        pcuGetErrorName(ret, &errName);
+        ERR("Returned: %d - %s\n", ret, errName);
         return ret;
     }
-    else return CUDA_ERROR_INVALID_VALUE;
+
+    TRACE("(UUID: %s, Device: %d)\n", cuda_print_uuid(uuid, buffer, sizeof(buffer)), dev);
+
+    return ret;
 }
 
 CUresult WINAPI wine_cuDeviceGetLuid(char *luid, unsigned int *deviceNodeMask, CUdevice dev)
@@ -4164,7 +4189,9 @@ CUresult WINAPI wine_cuDeviceGetLuid(char *luid, unsigned int *deviceNodeMask, C
 
     if ((ret = pcuDeviceGetUuid(&uuid, dev)) != CUDA_SUCCESS)
     {
-        ERR("Error: %d when retrieving UUID for device %d\n", ret, dev);
+        const char *errName = NULL;
+        pcuGetErrorName(ret, &errName);
+        ERR("Error: (%d) - %s , retrieving UUID for device %d\n", ret, errName, dev);
         return ret;
     }
 
@@ -4386,6 +4413,7 @@ CUresult WINAPI wine_cuImportExternalMemory(void *extMem_out, const CUDA_EXTERNA
 
     CUDA_EXTERNAL_MEMORY_HANDLE_DESC linuxHandleDesc = *memHandleDesc;
     HANDLE handle;
+    CUresult ret;
 
     /* Linux libcuda does not work win32 handles */
     switch (linuxHandleDesc.type)
@@ -4402,8 +4430,12 @@ CUresult WINAPI wine_cuImportExternalMemory(void *extMem_out, const CUDA_EXTERNA
             break;
     }
 
-    CUresult ret = pcuImportExternalMemory(extMem_out, &linuxHandleDesc);
-    if(ret) ERR("Returned error: %d\n", ret);
+    if ((ret = pcuImportExternalMemory(extMem_out, &linuxHandleDesc)))
+    {
+        const char *errName = NULL;
+        pcuGetErrorName(ret, &errName);
+        ERR("Returned error: %d - %s\n", ret, errName);
+    }
     return ret;
 }
 
@@ -4435,8 +4467,13 @@ static void semaphoreHandling(CUexternalSemaphore *extSem_out)
     if(semCounter >= 4) semCounter = 0;
     if(semList[semCounter])
     {
-        CUresult ret = pcuDestroyExternalSemaphore(semList[semCounter]);
-        if(ret) FIXME("Failed to destroy semaphore: %p: %d\n", semList[semCounter], ret);
+        CUresult ret;
+        if ((ret = pcuDestroyExternalSemaphore(semList[semCounter])))
+        {
+            const char *errName = NULL;
+            pcuGetErrorName(ret, &errName);
+            FIXME("Failed to destroy semaphore: %p: %d - %s\n", semList[semCounter], ret, errName);
+        }
     }
 
     semList[semCounter] = *extSem_out;
@@ -4450,6 +4487,7 @@ CUresult WINAPI wine_cuImportExternalSemaphore(CUexternalSemaphore *extSem_out, 
 
     CUDA_EXTERNAL_SEMAPHORE_HANDLE_DESC linuxHandleDesc = *semHandleDesc;
     HANDLE handle;
+    CUresult ret;
 
     switch (linuxHandleDesc.type)
     {
@@ -4470,9 +4508,13 @@ CUresult WINAPI wine_cuImportExternalSemaphore(CUexternalSemaphore *extSem_out, 
             break;
     }
 
-    CUresult ret = pcuImportExternalSemaphore(extSem_out, &linuxHandleDesc);
-    if(!ret) semaphoreHandling(extSem_out);
-    else ERR("Returned error: %d\n", ret);
+    if ((ret = pcuImportExternalSemaphore(extSem_out, &linuxHandleDesc)))
+    {
+        const char *errName = NULL;
+        pcuGetErrorName(ret, &errName);
+        ERR("Returned error: %d - %s\n", ret, errName);
+    }
+    else semaphoreHandling(extSem_out);
 
     return ret;
 }
@@ -5368,14 +5410,19 @@ CUresult WINAPI wine_cuOccupancyMaxPotentialClusterSize(int *clusterSize, CUfunc
 CUresult WINAPI wine_cuDeviceGetUuid_v2(CUuuid *uuid, CUdevice dev)
 {
     char buffer[128];
+    CUresult ret;
 
-    CUresult ret = pcuDeviceGetUuid_v2(uuid, dev);
-    if(ret == CUDA_SUCCESS)
+    if ((ret = pcuDeviceGetUuid_v2(uuid, dev)))
     {
-        TRACE("(UUID: %s, Device: %d)\n", cuda_print_uuid(uuid, buffer, sizeof(buffer)), dev);
+        const char *errName = NULL;
+        pcuGetErrorName(ret, &errName);
+        ERR("Returned: %d - %s\n", ret, errName);
         return ret;
     }
-    else return CUDA_ERROR_INVALID_VALUE;
+
+    TRACE("(UUID: %s, Device: %d)\n", cuda_print_uuid(uuid, buffer, sizeof(buffer)), dev);
+
+    return ret;
 }
 
 CUresult WINAPI wine_cuFuncGetModule(CUmodule *hmod, CUfunction hfunc)

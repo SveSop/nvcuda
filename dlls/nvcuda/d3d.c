@@ -254,6 +254,7 @@ CUresult WINAPI wine_cuD3D10GetDevice(CUdevice *pCudaDevice, IDXGIAdapter *pAdap
     LUID cuda_luid;
     unsigned int node_mask;
     int count, i;
+    const char *errName = NULL;
 
     TRACE("(%p, %p)\n", pCudaDevice, pAdapter);
 
@@ -266,10 +267,10 @@ CUresult WINAPI wine_cuD3D10GetDevice(CUdevice *pCudaDevice, IDXGIAdapter *pAdap
         return CUDA_ERROR_INVALID_VALUE;
     }
 
-    ret = wine_cuDeviceGetCount(&count);
-    if (ret)
+    if ((ret = wine_cuDeviceGetCount(&count)))
     {
-        ERR("cuDeviceGetCount failed: %d\n", ret);
+        pcuGetErrorName(ret, &errName);
+        ERR("cuDeviceGetCount failed: %d - %s\n", ret, errName);
         return ret;
     }
 
@@ -279,17 +280,17 @@ CUresult WINAPI wine_cuD3D10GetDevice(CUdevice *pCudaDevice, IDXGIAdapter *pAdap
 
     for (i = 0; i < count; ++i)
     {
-        ret = wine_cuDeviceGet(&device, i);
-        if (ret)
+        if ((ret = wine_cuDeviceGet(&device, i)))
         {
-            TRACE("cuDeviceGet failed for ordinal %d: %d\n", i, ret);
+            pcuGetErrorName(ret, &errName);
+            TRACE("cuDeviceGet failed for ordinal %d: %d - %s\n", i, ret, errName);
             continue;
         }
 
-        ret = wine_cuDeviceGetLuid((char *)&cuda_luid, &node_mask, device);
-        if (ret)
+        if ((ret = wine_cuDeviceGetLuid((char *)&cuda_luid, &node_mask, device)))
         {
-            TRACE("cuDeviceGetLuid failed for ordinal %d: %d\n", i, ret);
+            pcuGetErrorName(ret, &errName);
+            TRACE("cuDeviceGetLuid failed for ordinal %d: %d - %s\n", i, ret, errName);
             continue;
         }
 
@@ -444,6 +445,7 @@ CUresult WINAPI wine_cuD3D11GetDevice(CUdevice_v1 *pCudaDevice, IDXGIAdapter *pA
     LUID cuda_luid;
     unsigned int node_mask;
     int count, i;
+    const char *errName = NULL;
 
     TRACE("(%p, %p)\n", pCudaDevice, pAdapter);
 
@@ -456,10 +458,10 @@ CUresult WINAPI wine_cuD3D11GetDevice(CUdevice_v1 *pCudaDevice, IDXGIAdapter *pA
         return CUDA_ERROR_INVALID_VALUE;
     }
 
-    ret = wine_cuDeviceGetCount(&count);
-    if (ret)
+    if ((ret = wine_cuDeviceGetCount(&count)))
     {
-        ERR("cuDeviceGetCount failed: %d\n", ret);
+        pcuGetErrorName(ret, &errName);
+        ERR("cuDeviceGetCount failed: %d - %s\n", ret, errName);
         return ret;
     }
 
@@ -469,17 +471,17 @@ CUresult WINAPI wine_cuD3D11GetDevice(CUdevice_v1 *pCudaDevice, IDXGIAdapter *pA
 
     for (i = 0; i < count; ++i)
     {
-        ret = wine_cuDeviceGet(&device, i);
-        if (ret)
+        if ((ret = wine_cuDeviceGet(&device, i)))
         {
-            TRACE("cuDeviceGet failed for ordinal %d: %d\n", i, ret);
+            pcuGetErrorName(ret, &errName);
+            TRACE("cuDeviceGet failed for ordinal %d: %d - %s\n", i, ret, errName);
             continue;
         }
 
-        ret = wine_cuDeviceGetLuid((char *)&cuda_luid, &node_mask, device);
-        if (ret)
+        if ((ret = wine_cuDeviceGetLuid((char *)&cuda_luid, &node_mask, device)))
         {
-            TRACE("cuDeviceGetLuid failed for ordinal %d: %d\n", i, ret);
+            pcuGetErrorName(ret, &errName);
+            TRACE("cuDeviceGetLuid failed for ordinal %d: %d - %s\n", i, ret, errName);
             continue;
         }
 
@@ -513,15 +515,20 @@ CUresult WINAPI wine_cuD3D11CtxCreate(CUcontext* pCtx, CUdevice* pCudaDevice, un
     FIXME("(%p, %p, %u, %p) - semi-stub\n", pCtx, pCudaDevice, Flags, pD3DDevice);
     /* Create a cuda context on the device - This will NOT actually be registered to the D3D11 device. */
     CUresult ret;
+    const char *errName = NULL;
 
-    ret = wine_cuDeviceGet(pCudaDevice, 0);
-    if (ret)
+    if ((ret = wine_cuDeviceGet(pCudaDevice, 0)))
     {
-        ERR("Failed to get CUDA device, error: %d\n", ret);
+        pcuGetErrorName(ret, &errName);
+        ERR("Failed to get CUDA device, error: %d - %s\n", ret, errName);
         return ret;
     }
-    ret = wine_cuCtxCreate(pCtx, Flags, *pCudaDevice);
-    if (ret) ERR("Failed to create cuda context, error: %d\n", ret);
+
+    if ((ret = wine_cuCtxCreate(pCtx, Flags, *pCudaDevice)))
+    {
+        pcuGetErrorName(ret, &errName);
+        ERR("Failed to create cuda context, error: %d - %s\n", ret, errName);
+    }
     return ret;
 }
 
@@ -530,15 +537,20 @@ CUresult WINAPI wine_cuD3D11CtxCreate_v2(CUcontext* pCtx, CUdevice* pCudaDevice,
     FIXME("(%p, %p, %u, %p) - semi-stub\n", pCtx, pCudaDevice, Flags, pD3DDevice);
     /* Create a cuda context on the device - This will NOT actually be registered to the D3D11 device. */
     CUresult ret;
+    const char *errName = NULL;
 
-    ret = wine_cuDeviceGet(pCudaDevice, 0);
-    if (ret)
+    if ((ret = wine_cuDeviceGet(pCudaDevice, 0)))
     {
-        ERR("Failed to get CUDA device, error: %d\n", ret);
+        pcuGetErrorName(ret, &errName);
+        ERR("Failed to get CUDA device, error: %d - %s\n", ret, errName);
         return ret;
     }
-    ret = wine_cuCtxCreate_v2(pCtx, Flags, *pCudaDevice);
-    if (ret) ERR("Failed to create cuda context, error: %d\n", ret);
+
+    if ((ret = wine_cuCtxCreate_v2(pCtx, Flags, *pCudaDevice)))
+    {
+        pcuGetErrorName(ret, &errName);
+        ERR("Failed to create cuda context, error: %d\n", ret);
+    }
     return ret;
 }
 
