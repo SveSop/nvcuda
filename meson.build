@@ -11,4 +11,18 @@ winebuild = find_program('winebuild', required: false)
 winegcc   = find_program('winegcc', required: false)
 wrc       = find_program('wrc', required: false)
 
-subdir('dlls')
+target_arch = '-m32'
+
+if get_option('fakedll')
+  install_dir = get_option('libdir') / 'wine'
+  install_dir_unix = install_dir / 'i386-unix'
+  install_dir_windows = install_dir / 'i386-windows'
+else
+  install_dir_unix = get_option('libdir')
+endif
+
+if not is_mingw
+  subdir('dlls')
+else
+  subdir('tests')
+endif

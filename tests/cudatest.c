@@ -8,21 +8,21 @@ typedef CUresult (*pcuDeviceGet)(CUdevice *device, int ordinal);
 typedef CUresult (*pcuDeviceGetName)(char *name, int len, CUdevice dev);
 typedef CUresult (*pcuDeviceComputeCapability)(int *major, int *minor, CUdevice dev);
 typedef CUresult (*pcuDeviceGetUuid)(CUuuid *uuid, CUdevice dev);
-typedef CUresult (*pcuDeviceGetLuid)(char *luid, unsigned int *deviceNodeMask, CUdevice dev);
 typedef CUresult (*pcuGetExportTable)(const void** table, const CUuuid *id);
+typedef CUresult (*pcuCtxCreate_v2)(CUcontext *pctx, unsigned int flags, CUdevice dev);
 
 pcuInit cuInit;
 pcuDeviceGet cuDeviceGet;
 pcuDeviceGetName cuDeviceGetName;
 pcuDeviceComputeCapability cuDeviceComputeCapability;
 pcuDeviceGetUuid cuDeviceGetUuid;
-pcuDeviceGetLuid cuDeviceGetLuid;
 pcuGetExportTable cuGetExportTable;
+pcuCtxCreate_v2 cuCtxCreate_v2;
 
 static const struct
 {
     int size;
-    cuuint64_t addrList[100]; // Should not overflow
+    cuuint32_t addrList[100]; // Should not overflow
 } *addrTable = NULL;
 
 // CUDA Relay UUID's
@@ -41,33 +41,6 @@ static const CUuuid UUID_ContextStorage             = {{0xC6, 0x93, 0x33, 0x6E, 
 static const CUuuid UUID_Relay5                     = {{0x0C, 0xA5, 0x0B, 0x8C, 0x10, 0x04, 0x92, 0x9A,
                                                         0x89, 0xA7, 0xD0, 0xDF, 0x10, 0xE7, 0x72, 0x86}};
                                                     // {0ca50b8c-1004-929a-89a7-f0ff10e77286}
-static const CUuuid UUID_TlsNotifyInterface         = {{0x19, 0x5B, 0xCB, 0xF4, 0xD6, 0x7D, 0x02, 0x4A,
-                                                        0xAC, 0xC5, 0x1D, 0x29, 0xCE, 0xA6, 0x31, 0xAE}};
-                                                    // {195bcbf4-d67d-024a-acc5-1d29cea631ae}
-static const CUuuid UUID_Encryption                 = {{0xD4, 0x08, 0x20, 0x55, 0xBD, 0xE6, 0x70, 0x4B,
-                                                        0x8D, 0x34, 0xBA, 0x12, 0x3C, 0x66, 0xE1, 0xF2}};
-                                                    // {d4082055-bde6-704b-8d34-ba123c66e1f2}
-static const CUuuid UUID_Relay8                     = {{0x21, 0x31, 0x8C, 0x60, 0x97, 0x14, 0x32, 0x48,
-                                                        0x8C, 0xA6, 0x41, 0xFF, 0x73, 0x24, 0xC8, 0xF2}};
-                                                    // {21318c60-9714-3248-8ca6-41ff7324c8f2}
-static const CUuuid UUID_Relay9                     = {{0x6E, 0x16, 0x3F, 0xBE, 0xB9, 0x58, 0x44, 0x4D,
-                                                        0x83, 0x5C, 0xE1, 0x82, 0xAF, 0xF1, 0x99, 0x1E}};
-                                                    // {6e163fbe-b958-444d-835c-e182aff1991e}
-static const CUuuid UUID_Relay10                    = {{0x26, 0x3E, 0x88, 0x60, 0x7C, 0xD2, 0x61, 0x43,
-                                                        0x92, 0xF6, 0xBB, 0xD5, 0x00, 0x6D, 0xFA, 0x7E}};
-                                                    // {263e8860-7cd2-6143-92f6-bbd5006dfa7e}
-static const CUuuid UUID_Relay11                    = {{0xB1, 0x05, 0x41, 0xE1, 0xF7, 0xC7, 0xC7, 0x4A,
-                                                        0x9F, 0x64, 0xF2, 0x23, 0xBE, 0x99, 0xF1, 0xE2}};
-                                                    // {b10541e1-f7c7-c74a-9f64-f223be99f1e2}
-static const CUuuid UUID_OpticalFlow                = {{0x9A, 0xF0, 0x70, 0x7B, 0x8E, 0x2D, 0xD8, 0x4C,
-                                                        0x8E, 0x4E, 0xB9, 0x94, 0xC8, 0x2D, 0xDC, 0x35}};
-                                                    // {9af0707b-8e2d-d84c-8e4e-b994c82ddc35}
-static const CUuuid UUID_Relay12                    = {{0xF8, 0xCF, 0xF9, 0x51, 0x21, 0x46, 0x8B, 0x4E,
-                                                        0xB9, 0xE2, 0xFB, 0x46, 0x9E, 0x7C, 0x0D, 0xD9}};
-                                                    // {f8cff951-2146-8b4e-b9e2-fb469e7c0dd9}
-static const CUuuid UUID_Relay13                    = {{0xDD, 0x9E, 0x98, 0xA4, 0xF4, 0x10, 0x48, 0x44,
-                                                        0x99, 0xB0, 0xE2, 0xAE, 0xB7, 0xB4, 0x32, 0xB5}};
-                                                    // {dd9e98a4-f410-4844-99b0-e2aeb7b432b5}
 
 static char* cuda_print_uuid(const CUuuid *id, char *buffer, int size)
 {
@@ -84,8 +57,8 @@ int main() {
     CUresult ret;
     CUdevice dev;
     CUuuid uuid;
-    unsigned int deviceNodeMask;
-    char luid[64];
+    CUcontext pctx;
+    unsigned int flags = 0;
     char name[100];
     char buffer[128];
     int major = 0;
@@ -105,8 +78,8 @@ int main() {
     LOAD_FUNCPTR(cuDeviceGetName);
     LOAD_FUNCPTR(cuDeviceComputeCapability);
     LOAD_FUNCPTR(cuDeviceGetUuid);
-    LOAD_FUNCPTR(cuDeviceGetLuid);
     LOAD_FUNCPTR(cuGetExportTable);
+    LOAD_FUNCPTR(cuCtxCreate_v2);
 
     #undef LOAD_FUNCPTR
 
@@ -128,12 +101,6 @@ int main() {
 
     (ret = cuDeviceGetUuid(&uuid, dev)) == CUDA_SUCCESS
     ? printf("Device %d UUID: %s\n", dev, cuda_print_uuid(&uuid, buffer, sizeof(buffer)))
-    : (printf("cuDeviceGetLuid returned error: %d\n", ret), exit(1));
-
-    (ret = cuDeviceGetLuid(luid, &deviceNodeMask, dev)) == CUDA_SUCCESS
-    ? printf("Device %d LUID: %02x%02x%02x%02x-%02x%02x%02x%02x\n", dev,
-                (unsigned char)luid[0], (unsigned char)luid[1], (unsigned char)luid[2], (unsigned char)luid[3],
-                (unsigned char)luid[4], (unsigned char)luid[5], (unsigned char)luid[6], (unsigned char)luid[7])
     : (printf("cuDeviceGetLuid returned error: %d\n", ret), exit(1));
 
     (ret = cuGetExportTable((const void **)&addrTable, &UUID_Relay1)) != CUDA_SUCCESS || !addrTable
@@ -161,50 +128,9 @@ int main() {
     : printf("UUID_Relay5 size: %d\n", addrTable->size);
     addrTable = NULL;
 
-    (ret = cuGetExportTable((const void **)&addrTable, &UUID_TlsNotifyInterface)) != CUDA_SUCCESS || !addrTable
-    ? printf("Failed to retrieve UUID_TlsNotifyInterface: %d\n", ret)
-    : printf("UUID_TlsNotifyInterface size: %d\n", addrTable->size);
-    addrTable = NULL;
-
-    (ret = cuGetExportTable((const void **)&addrTable, &UUID_Encryption)) != CUDA_SUCCESS || !addrTable
-    ? printf("Failed to retrieve UUID_Encryption: %d\n", ret)
-    : printf("UUID_Encryption size: %d\n", addrTable->size);
-    addrTable = NULL;
-
-    (ret = cuGetExportTable((const void **)&addrTable, &UUID_Relay8)) != CUDA_SUCCESS || !addrTable
-    ? printf("Failed to retrieve UUID_Relay8: %d\n", ret)
-    : printf("UUID_Relay8 size: %d\n", addrTable->size);
-    addrTable = NULL;
-
-    (ret = cuGetExportTable((const void **)&addrTable, &UUID_Relay9)) != CUDA_SUCCESS || !addrTable
-    ? printf("Failed to retrieve UUID_Relay9: %d\n", ret)
-    : printf("UUID_Relay9 size: %d\n", addrTable->size);
-    addrTable = NULL;
-
-    (ret = cuGetExportTable((const void **)&addrTable, &UUID_Relay10)) != CUDA_SUCCESS || !addrTable
-    ? printf("Failed to retrieve UUID_Relay10: %d\n", ret)
-    : printf("UUID_Relay10 size: %d\n", addrTable->size);
-    addrTable = NULL;
-
-    (ret = cuGetExportTable((const void**)&addrTable, &UUID_Relay11)) != CUDA_SUCCESS || !addrTable
-        ? printf("Failed to retrieve UUID_Relay11: %d\n", ret)
-        : printf("UUID_Relay11 size: %d\n", addrTable->size);
-    addrTable = NULL;
-
-    (ret = cuGetExportTable((const void **)&addrTable, &UUID_OpticalFlow)) != CUDA_SUCCESS || !addrTable
-    ? printf("Failed to retrieve UUID_OpticalFlow: %d\n", ret)
-    : printf("UUID_OpticalFlow size: %d\n", addrTable->size);
-    addrTable = NULL;
-
-    (ret = cuGetExportTable((const void **)&addrTable, &UUID_Relay12)) != CUDA_SUCCESS || !addrTable
-    ? printf("Failed to retrieve UUID_Relay12: %d\n", ret)
-    : printf("UUID_Relay12 size: %d\n", addrTable->size);
-    addrTable = NULL;
-
-    (ret = cuGetExportTable((const void **)&addrTable, &UUID_Relay13)) != CUDA_SUCCESS || !addrTable
-    ? printf("Failed to retrieve UUID_Relay13: %d\n", ret)
-    : printf("UUID_Relay13 size: %d\n", addrTable->size);
-    addrTable = NULL;
+    (ret = cuCtxCreate_v2(&pctx, flags, dev)) == CUDA_SUCCESS
+    ? printf("CUcontext (%p) created successfully on dev: %d\n", pctx, dev)
+    : printf("Context creation error: %d\n", ret);
 
     return 0;
 }
