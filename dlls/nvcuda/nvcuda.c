@@ -23,6 +23,13 @@
 #include <stdarg.h>
 #include <assert.h>
 
+/* Additional headers for memcpy128 override */
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
 #ifdef HAVE_PTHREAD_H
 #include <pthread.h>
 #endif
@@ -452,6 +459,131 @@ static CUresult (*pcuDeviceGetUuid)(CUuuid *uuid, CUdevice dev);
 
 static void *cuda_handle = NULL;
 
+/* Workaround for 32-bit userspace libcuda.so bug introduced
+ * in NVIDIA driver 620+. This will use memcpy128 instead of
+ * memcpy128_aligned for the driver embedded kernels.
+ */
+static void patch_libcuda32(void)
+{
+    FILE *fp = fopen("/proc/self/maps", "r");
+    if (!fp)
+    {
+        ERR("Failed to open /proc/self/maps\n");
+        return;
+    }
+
+    MapRegion regions[64];
+    int count = 0;
+    char line[512];
+
+    while (fgets(line, sizeof(line), fp) && count < 64) {
+        if (!strstr(line, "libcuda.so")) continue;
+        unsigned long s, e;
+        char perms[8];
+        if (sscanf(line, "%lx-%lx %7s", &s, &e, perms) == 3) {
+            regions[count].start = (uintptr_t)s;
+            regions[count].end = (uintptr_t)e;
+            strcpy(regions[count].perms, perms);
+            count++;
+        }
+    }
+    fclose(fp);
+    if (count == 0)
+    {
+        ERR("No libcuda.so memory regions found\n");
+        return;
+    }
+
+    const char *needle_aligned = "memcpy128_aligned";
+    const char *needle_plain = "memcpy128";
+    uintptr_t addr_aligned = 0;
+    uintptr_t addr_plain = 0;
+
+    /* 1. Find both string addresses in readable segments of libcuda.so */
+    for (int i = 0; i < count; i++) {
+        if (regions[i].perms[0] != 'r') continue;
+        size_t len = regions[i].end - regions[i].start;
+        uint8_t *p = (uint8_t *)regions[i].start;
+
+        for (size_t off = 0; off + 18 <= len; off++) {
+            if (!addr_aligned && memcmp(p + off, needle_aligned, 18) == 0) {
+                addr_aligned = (uintptr_t)(p + off);
+            }
+            if (!addr_plain && memcmp(p + off, needle_plain, 10) == 0) {
+                addr_plain = (uintptr_t)(p + off);
+            }
+            if (addr_aligned && addr_plain) break;
+        }
+        if (addr_aligned && addr_plain) break;
+    }
+
+    if (!addr_aligned || !addr_plain)
+    {
+        ERR("Failed to locate memcpy128_aligned or memcpy128 in libcuda.so\n");
+        return;
+    }
+
+    /* 2. Patch references to memcpy128_aligned with memcpy128 */
+    long page_size = sysconf(_SC_PAGESIZE);
+    if (page_size <= 0)
+    {
+        ERR("Failed to determine system page size\n");
+        return;
+    }
+
+    int patched = 0;
+    int failed = 0;
+
+    for (int i = 0; i < count; i++) {
+        if (regions[i].perms[2] != 'x') continue;
+        size_t len = regions[i].end - regions[i].start;
+        uint8_t *p = (uint8_t *)regions[i].start;
+
+        for (size_t off = 0; off + 5 <= len; off++) {
+            if ((p[off] >= 0xB8 && p[off] <= 0xBF) || p[off] == 0x68) {
+                uint32_t imm;
+                memcpy(&imm, p + off + 1, 4);
+                if (imm == (uint32_t)addr_aligned) {
+                    uintptr_t patch_addr = (uintptr_t)(p + off + 1);
+                    uintptr_t page_start = patch_addr & ~(page_size - 1);
+                    size_t mlen = ((patch_addr + 4) > (page_start + page_size)) ? (page_size * 2) : page_size;
+
+                    if (mprotect((void *)page_start, mlen, PROT_READ | PROT_WRITE | PROT_EXEC) == 0) {
+                        uint32_t new_imm = (uint32_t)addr_plain;
+                        memcpy((void *)patch_addr, &new_imm, 4);
+                        patched++;
+
+                        if (mprotect((void *)page_start, mlen, PROT_READ | PROT_EXEC) != 0) {
+                            ERR("Failed to restore memory protection at %p\n", (void *)page_start);
+                            failed++;
+                        }
+                    }
+                    else
+                    {
+                        ERR("mprotect failed at %p\n", (void *)page_start);
+                        failed++;
+                    }
+                }
+            }
+        }
+    }
+
+    if (!patched)
+    {
+        ERR("No memcpy128_aligned references found to patch in libcuda.so\n");
+        return;
+    }
+
+    if (failed)
+    {
+        ERR("libcuda.so patching incomplete: %d patched, %d failed\n", patched, failed);
+        return;
+    }
+
+    TRACE("Successfully patched %d memcpy128_aligned references to memcpy128 in libcuda.so\n", patched);
+}
+
+
 static BOOL load_functions(void)
 {
     if (!(cuda_handle = dlopen("libcuda.so.1", RTLD_NOW)))
@@ -459,6 +591,15 @@ static BOOL load_functions(void)
         FIXME("Wine cannot find the cuda library, CUDA support is disabled.\n");
         return FALSE;
     }
+
+    /* Call the custom memcpy128 override function after successfully loading libcuda.so.1
+     * Disable this usage with ENV Variable : NVCUDA_LIB32_FIX=0 (default enabled)
+     */
+    const char *env = getenv("NVCUDA_LIB32_FIX");
+
+    if (!env || strcmp(env, "0"))
+        patch_libcuda32();
+    else TRACE("Memcpy128_aligned workaround disabled by ENV variable\n");
 
     #define LOAD_FUNCPTR(f) if((*(void **)(&p##f) = dlsym(cuda_handle, #f)) == NULL){ERR("Can't find symbol %s\n", #f); return FALSE;}
     #define TRY_LOAD_FUNCPTR(f) *(void **)(&p##f) = dlsym(cuda_handle, #f)

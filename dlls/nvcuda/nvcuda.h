@@ -29,4 +29,11 @@ CUresult __attribute((visibility("hidden"))) cuda_get_table(const void **table, 
 int __attribute((visibility("hidden"))) get_shared_resource_fd(HANDLE win32_handle);
 HANDLE __attribute((visibility("hidden"))) get_shared_resource_kmt_handle(HANDLE shared_resource);
 
+/* Struct for the 32-bit memcpy128 override */
+typedef struct {
+    uintptr_t start;
+    uintptr_t end;
+    char perms[8];
+} MapRegion;
+
 #endif
